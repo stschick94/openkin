@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="apple-mobile-web-app-title" content="OpenKin">
+  <title>OpenKin</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="leiste">
+    <h1 class="marke"><svg viewBox="0 0 26 32" aria-hidden="true"><path class="faden l0" d="M4 0v7q0 6 6 6v19"/><path class="faden l2" d="M22 0v7q0 6-6 6v19"/></svg><span>OpenKin</span></h1>
+    <nav id="ansichten" aria-label="Ansicht" hidden>
+      <button type="button" data-ansicht="baum">Baum</button>
+      <button type="button" data-ansicht="liste">Personen</button>
+      <button type="button" data-ansicht="forschen">Forschen</button>
+    </nav>
+    <div class="aktionen">
+      <button type="button" class="wort" id="rueckgaengig" hidden>Rückgängig</button>
+      <button type="button" class="wort" id="oeffnen">Öffnen</button>
+      <button type="button" id="sichern" class="voll" hidden>Sichern</button>
+    </div>
+  </header>
+  <main>
+    <section id="inhalt" aria-live="off"></section>
+    <aside id="detail" aria-label="Ausgewählte Person" hidden></aside>
+  </main>
+  <p id="status" role="status"></p>
+  <input type="file" id="datei" hidden aria-label="GEDCOM-Datei wählen">
+  <noscript>Dieses Programm braucht JavaScript.</noscript>
+</body>
+</html>

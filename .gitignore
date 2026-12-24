@@ -1,0 +1,9 @@
+.DS_Store
+node_modules/
+# Echte Familiendaten nie einchecken
+*.ged
+*.GED
+*.ahn
+*.AHN
+*.abb
+!beispiel/beispielfamilie.ged

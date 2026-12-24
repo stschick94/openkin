@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { decode, parse, serialize } from '../js/gedcom.js';
+import { toGerman, toGedcom, comparableYear, kurz } from '../js/datum.js';
+import { Stammbaum } from '../js/modell.js';
+import { berechne, W, H } from '../js/layout.js';
+
+const beispiel = () => Stammbaum.ausText(decode(readFileSync(new URL('../beispiel/beispielfamilie.ged', import.meta.url))));
+const id = (b, name) => b.personen().find((p) => b.person(p.xref).name === name).xref;
+const daten = (x = {}) => ({ vorname: 'Test', nachname: 'Person', geschlecht: '', beruf: '', geburt: { datum: '', ort: '' }, tod: { datum: '', ort: '' }, notiz: '', quellen: [], fragen: [], foto: '', ...x });
+
+test('unbekannte Felder und lange Texte überstehen Öffnen und Sichern', () => {
+  const lang = 'Wörter mit  Leerzeichen und a@b.de 😀 '.repeat(40).trim();
+  const text = ['0 HEAD', '1 CHAR UTF-8', '0 @I1@ INDI', '1 NAME Karl /Berg/ jun.', '1 _EIGEN Wert', '2 _TIEF x', '1 OBJE', '2 FILE C:\\Bilder\\karl.jpg', '0 TRLR'].join('\n');
+  const r = parse(text);
+  r[1].children.push({ tag: 'NOTE', value: `${lang}\n\n  eingerückt`, children: [] });
+  const wieder = parse(serialize(r));
+  assert.deepEqual(wieder, r);
+  assert.ok(serialize(r).split('\r\n').every((l) => l.length <= 255));
+});
+
+test('liest UTF-8, Windows-Zeichen und ANSEL', () => {
+  const kopf = (c) => `0 HEAD\n1 CHAR ${c}\n0 @I1@ INDI\n1 NAME `;
+  assert.match(decode(Buffer.from(kopf('UTF-8') + 'Jürgen Weiß')), /Jürgen Weiß/);
+  assert.match(decode(Buffer.from(kopf('ANSI') + 'Jürgen Weiß', 'latin1')), /Jürgen Weiß/);
+  assert.match(decode(Buffer.concat([Buffer.from(kopf('ANSEL') + 'J'), Buffer.from([0xe8]), Buffer.from('urgen Wei'), Buffer.from([0xcf])])), /Jürgen Weiß/);
+});
+
+test('lehnt fremde Dateien ab', () => assert.throws(() => parse('Hallo Welt'), /keine GEDCOM/));
+
+test('Daten auf Deutsch und zurück', () => {
+  for (const [ged, de] of [['12 MAR 1890', '12.03.1890'], ['MAR 1890', '03.1890'], ['ABT 1890', 'um 1890'], ['BEF 1 JAN 1900', 'vor 01.01.1900'],
+    ['BET 1890 AND 1895', 'zwischen 1890 und 1895'], ['FROM 1890 TO 1895', 'von 1890 bis 1895'], ['@#DJULIAN@ 5 MAR 1710', '05.03.1710 (julianisch)'], ['(zur Erntezeit)', 'zur Erntezeit']]) {
+    assert.equal(toGerman(ged), de);
+    assert.equal(toGedcom(de), ged);
+  }
+  assert.equal(toGedcom('31.02.1900'), '(31.02.1900)');
+  assert.equal(kurz('BEF 1900'), 'vor 1900');
+  assert.equal(comparableYear('BEF 1900'), null);
+  assert.equal(comparableYear('12 MAR 1890'), 1890);
+});
+
+test('Beispielfamilie: Beziehungen, zwei Ehen und Hinweise', () => {
+  const b = beispiel();
+  const heinz = id(b, 'Heinz Otto Lindenau');
+  assert.equal(b.eigeneFamilien(heinz).length, 2);
+  assert.deepEqual(b.elternIds(heinz).map((e) => b.person(e).name), ['Otto Lindenau', 'Frieda Möller']);
+  const h = b.hinweise(2026);
+  assert.ok(h.fragen.length >= 4);
+  assert.ok(h.pruefen.some((x) => /Emma Groß/.test(x.text)));
+});
+
+test('Bearbeiten ohne Änderung lässt die Datei gleich', () => {
+  const b = beispiel();
+  const vorher = b.alsText();
+  for (const { xref } of b.personen()) {
+    const p = b.person(xref);
+    b.aendern(xref, { ...p, beruf: p.beruf[0] ?? '', notiz: p.notizen[0]?.text ?? '', quellen: p.quellen.map((q) => q.text) });
+  }
+  assert.equal(b.alsText(), vorher);
+});
+
+test('Verbindungen anlegen, unmögliche ablehnen, löschen', () => {
+  const b = Stammbaum.leer();
+  const [kind, vater, mutter, bruder] = ['Kind', 'Vater', 'Mutter', 'Bruder'].map((vorname) => b.neuePerson(daten({ vorname, geschlecht: vorname === 'Mutter' ? 'F' : 'M' })));
+  b.verbinden('elternteil', kind, mutter);
+  b.verbinden('elternteil', kind, vater);
+  b.verbinden('geschwister', kind, bruder);
+  assert.deepEqual(b.geschwisterIds(kind), [bruder]);
+  assert.equal(b.familien().length, 1);
+  assert.throws(() => b.verbinden('elternteil', mutter, kind), /Nachkomme/);
+  assert.throws(() => b.verbinden('elternteil', kind, bruder), /zwei Eltern/);
+  b.loeschen(vater);
+  assert.deepEqual(b.elternIds(kind), [mutter]);
+  assert.ok(!b.alsText().includes(vater));
+  const neu = Stammbaum.ausText(b.alsText());
+  assert.deepEqual(neu.geschwisterIds(kind), [bruder]);
+});
+
+test('einseitige Verbindungen werden ergänzt', () => {
+  const b = Stammbaum.ausText('0 HEAD\n0 @I1@ INDI\n1 NAME A /B/\n1 SEX M\n1 FAMS @F1@\n0 @I2@ INDI\n1 NAME C /B/\n0 @F1@ FAM\n1 CHIL @I2@\n0 TRLR');
+  assert.deepEqual(b.elternIds('@I2@'), ['@I1@']);
+});
+
+test('im Baum überlappt keine Karte, egal wer in der Mitte steht', () => {
+  const b = beispiel();
+  for (const { xref } of b.personen()) {
+    for (const richtung of ['beide', 'vorfahren', 'nachkommen']) {
+      for (const generationen of [2, 8]) {
+        const { karten } = berechne(b, xref, { richtung, generationen });
+        karten.forEach((k, i) => karten.slice(i + 1).forEach((l) => {
+          assert.ok(Math.abs(k.x - l.x) >= W || Math.abs(k.y - l.y) >= H, `${k.id} und ${l.id} bei ${xref}`);
+        }));
+      }
+    }
+  }
+});
+
+test('Linien verschiedener Ehen liegen nicht übereinander', () => {
+  const b = beispiel();
+  for (const { xref } of b.personen()) {
+    const linien = berechne(b, xref, { generationen: 8 }).linien.filter((l) => l.ehe !== undefined && l.punkte.length > 2);
+    for (const a of linien) for (const c of linien) {
+      if (a.ehe === c.ehe || a.punkte[3]?.[1] !== c.punkte[3]?.[1]) continue;
+      assert.ok(Math.abs(a.punkte[0][0] - c.punkte[3][0]) > 5, `bei ${xref}`);
+    }
+  }
+});
+
+test('ein Kreis in der Datei führt nicht in eine Endlosschleife', () => {
+  const b = Stammbaum.ausText('0 HEAD\n0 @I1@ INDI\n1 NAME A\n1 FAMS @F1@\n1 FAMC @F1@\n0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I1@\n0 TRLR');
+  assert.equal(berechne(b, '@I1@', { generationen: 8 }).karten.length, 1);
+});
+
+test('5000 Personen bleiben schnell', () => {
+  const z = ['0 HEAD'];
+  for (let i = 1; i <= 5000; i++) z.push(`0 @I${i}@ INDI`, `1 NAME P${i} /Test/`);
+  for (let i = 2; i <= 5000; i++) z.push(`0 @F${i}@ FAM`, `1 HUSB @I${Math.floor(i / 2)}@`, `1 CHIL @I${i}@`);
+  const start = performance.now();
+  const b = Stammbaum.ausText(z.join('\n'));
+  b.hinweise();
+  b.alsText();
+  assert.ok(performance.now() - start < 3000);
+});
+
+test('der Offline-Speicher kennt alle Programmdateien', () => {
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  for (const f of readdirSync(new URL('../js', import.meta.url))) assert.ok(sw.includes(`js/${f}`), f);
+});
