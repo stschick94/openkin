@@ -3,6 +3,7 @@ import { istAhnenblatt, liesAhnenblatt, pruefbericht } from './ahnenblatt.js';
 import { toGerman, toGedcom, year } from './datum.js';
 import { Stammbaum } from './modell.js';
 import { berechne, rund, W, H } from './layout.js';
+import { berechneAlle } from './gesamt.js';
 import { laden, speichern } from './speicher.js';
 
 const $ = (id) => document.getElementById(id);
@@ -28,7 +29,7 @@ function s(tag, attrs = {}, ...kids) {
 
 const z = {
   baum: null, dateiname: 'stammbaum.ged', gesichert: true, mitte: null, wahl: null,
-  ansicht: 'baum', richtung: 'beide', generationen: 4, suche: '', blick: null, verlauf: [],
+  ansicht: 'baum', richtung: 'alle', nah: false, generationen: 4, suche: '', blick: null, verlauf: [],
 };
 
 let statusTimer;
@@ -126,7 +127,7 @@ async function oeffne(file) {
   await merken();
   navigator.storage?.persist?.();
   melde(`${baum.personen().length} Personen geladen.`);
-  if (ahn) await hinweis('Ahnenblatt-Datei gelesen', `Personen: ${baum.personen().length}, Familien: ${baum.familien().length}. ${unklar ? `Nicht lesbare Stellen: ${unklar}. Dort können Angaben fehlen. ` : ''}Das Format ist nicht öffentlich beschrieben. Vergleiche deshalb die Anzahl mit Ahnenblatt und behalte das Original. Fotos liegen bei Ahnenblatt in eigenen Dateien und fehlen hier. „Sichern“ legt eine neue GEDCOM-Datei (.ged) an.`, unklar > 0 && h('details', {}, h('summary', {}, 'Prüfbericht für die Fehlersuche'), h('p', {}, 'Der Bericht beschreibt den Aufbau der Datei. Buchstaben sind durch a ersetzt, Ziffern durch 9. Einzelne Zahlenwerte können sichtbar bleiben, Namen und Texte nicht.'), h('textarea', { readOnly: true, rows: 8, value: pruefbericht(bytes), 'aria-label': 'Prüfbericht', onfocus: (e) => e.target.select() })));
+  if (ahn) await hinweis('Ahnenblatt-Datei gelesen', `Personen: ${baum.personen().length}, Familien: ${baum.familien().length}. ${unklar ? `Nicht lesbare Stellen: ${unklar}. Dort können Angaben fehlen. ` : ''}Vergleiche die Anzahl mit Ahnenblatt und behalte das Original. Fotos liegen bei Ahnenblatt in eigenen Dateien und fehlen hier. „Sichern“ legt eine neue GEDCOM-Datei (.ged) an.`, unklar > 0 && h('details', {}, h('summary', {}, 'Prüfbericht für die Fehlersuche'), h('p', {}, 'Der Bericht beschreibt den Aufbau der Datei. Buchstaben sind durch a ersetzt, Ziffern durch 9. Einzelne Zahlenwerte können sichtbar bleiben, Namen und Texte nicht.'), h('textarea', { readOnly: true, rows: 8, value: pruefbericht(bytes), 'aria-label': 'Prüfbericht', onfocus: (e) => e.target.select() })));
 }
 
 async function beispiel() {
@@ -410,7 +411,7 @@ async function zeichneStart() {
       h('button', { type: 'button', className: 'wort', onclick: beispiel }, 'Beispielfamilie ansehen'),
       h('button', { type: 'button', className: 'wort', onclick: () => { uebernimm(Stammbaum.leer(), 'stammbaum.ged', true); merken(); } }, 'Neuen Stammbaum anlegen'),
     ], h('div', { className: 'funktionen' },
-      funktion('Stammbaum ansehen', 'Vorfahren und Nachkommen über 2 bis 8 Generationen. Jede Familienlinie hat eine eigene Farbe.', bilder[0]),
+      funktion('Stammbaum ansehen', 'Alle Personen auf einmal, oder nur Vorfahren und Nachkommen einer Person. Jede Familienlinie hat eine eigene Farbe.', bilder[0]),
       funktion('Personen und Fotos eintragen', 'Lebensdaten, Orte, Berufe, Fotos, Notizen und Quellen. Mit KI erzeugte Bilder lassen sich kennzeichnen.', bilder[1]),
       funktion('Lücken finden', 'OpenKin listet fehlende Angaben, unstimmige Jahreszahlen und offene Fragen auf.', bilder[2]),
       funktion('Stand sichern und laden', '„Sichern“ legt den aktuellen Stand mit allen Fotos als Datei ab. Zum Weiterarbeiten ziehst du die Datei in dieses Fenster, auch auf einem anderen Gerät.',
@@ -438,6 +439,7 @@ function gehZu(id) {
   z.wahl = id;
   z.mitte = id;
   z.ansicht = 'baum';
+  z.nah = true;
   z.blick = null;
   zeichne();
   merken();
@@ -484,7 +486,8 @@ function maleBaum(g, baum, plan, bedienbar = false) {
 
 function zeichneBaum() {
   const fokus = document.activeElement?.closest?.('.karte')?.dataset.id;
-  const plan = berechne(z.baum, z.mitte, z);
+  const alle = z.richtung === 'alle';
+  const plan = alle ? berechneAlle(z.baum, z.mitte) : berechne(z.baum, z.mitte, z);
   const g = s('g');
   z.linien = new Map(plan.karten.map((k) => [k.id, k.linie]).reverse());
   const svg = s('svg', { role: 'group', 'aria-label': `Stammbaum von ${z.baum.person(z.mitte).name}` }, g);
@@ -492,31 +495,32 @@ function zeichneBaum() {
     optionen.map(([v, t]) => h('option', { value: v, selected: v === wert }, t)));
   const zoomKnopf = (t, label, f) => h('button', { type: 'button', 'aria-label': label, onclick: () => zoom(f, svg.clientWidth / 2, svg.clientHeight / 2) }, t);
   $('inhalt').replaceChildren(h('div', { className: 'baum' }, svg, h('div', { className: 'werkzeug' },
-    wahl('Was zeigen?', [['beide', 'Ganze Familie'], ['vorfahren', 'Vorfahren'], ['nachkommen', 'Nachkommen']], z.richtung, (v) => { z.richtung = v; }),
-    wahl('Generationen', [2, 3, 4, 5, 6, 8].map((n) => [n, `${n} Generationen`]), z.generationen, (v) => { z.generationen = Number(v); }),
+    wahl('Was zeigen?', [['alle', 'Alle Personen'], ['beide', 'Vorfahren und Nachkommen'], ['vorfahren', 'Vorfahren'], ['nachkommen', 'Nachkommen']], z.richtung, (v) => { z.richtung = v; }),
+    !alle && wahl('Generationen', [2, 3, 4, 5, 6, 8].map((n) => [n, `${n} Generationen`]), z.generationen, (v) => { z.generationen = Number(v); }),
     h('div', { className: 'zoom' }, zoomKnopf('−', 'Verkleinern', 1 / 1.3), zoomKnopf('+', 'Vergrößern', 1.3)),
     h('button', { type: 'button', className: 'wort', onclick: () => einpassen() }, 'Alles zeigen'),
     h('p', { className: 'legende leise klein' }, 'Farbe: Familienlinie. Gefüllt: kein Tod eingetragen. Grau: angeheiratet.'))));
   maleBaum(g, z.baum, plan, true);
 
   const setze = () => g.setAttribute('transform', `translate(${z.blick.x} ${z.blick.y}) scale(${z.blick.k})`);
-  function einpassen(min = 0.08) {
+  const hauptkarte = plan.karten.find((k) => k.mitte);
+  function einpassen(min = 0.02) {
     const [bw, bh] = [svg.clientWidth, svg.clientHeight];
     const b = plan.box;
     const k = Math.max(min, Math.min(1.1, (bw - 40) / b.w, (bh - 120) / b.h));
     const passt = b.w * k <= bw - 20 && b.h * k <= bh - 90;
     // Passt nicht alles, steht die Hauptperson in der Mitte.
-    const [cx, cy] = passt ? [b.x + b.w / 2, b.y + b.h / 2] : [plan.karten[0].x, H / 2];
+    const [cx, cy] = passt ? [b.x + b.w / 2, b.y + b.h / 2] : [hauptkarte.x, hauptkarte.y + H / 2];
     z.blick = { k, x: bw / 2 - cx * k, y: (bh - 50) / 2 - cy * k };
     setze();
   }
   function zoom(f, px, py) {
-    const k = Math.min(3, Math.max(0.05, z.blick.k * f));
+    const k = Math.min(3, Math.max(0.02, z.blick.k * f));
     const r = k / z.blick.k;
     z.blick = { k, x: px - (px - z.blick.x) * r, y: py - (py - z.blick.y) * r };
     setze();
   }
-  if (z.blick) setze(); else requestAnimationFrame(() => { if (!z.blick) { einpassen(0.45); zeigeGewaehlte(); } });
+  if (z.blick) setze(); else requestAnimationFrame(() => { if (!z.blick) { einpassen(z.nah ? 0.7 : alle ? 0.02 : 0.45); z.nah = false; zeigeGewaehlte(); } });
 
   svg.addEventListener('wheel', (e) => {
     e.preventDefault();

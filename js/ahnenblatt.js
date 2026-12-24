@@ -3,7 +3,7 @@
 import { node } from './gedcom.js';
 import { toGedcom } from './datum.js';
 
-// Vor jeder Person steht zusätzlich eine Marke aus zwei Bytes ohne Länge.
+// Vor einem Datensatz steht oft eine Marke aus zwei Bytes ohne Länge: 01 03 vor Personen, 01 04 vor Familien.
 const [MARKE, EBENE, FELD, KENNUNG, WERT, ART, DATEI] = [0x01, 0xbf, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4];
 const [DATEINAME, PFAD] = [0xa1, 0xa3];
 // Für alte Ahnenblatt-Versionen stehen hinter jeder Person noch einmal Vater, Mutter, Geschwister, Kinder,
@@ -38,9 +38,10 @@ export function liesAhnenblatt(b) {
     const z = { ebene: b[i + 3], tag: '', wert: '', bei: i };
     let form = '';
     let angekuendigt = 0;
+    let neuesFeld = false;
     i += 4;
     while (i < b.length && !zeileBei(i)) {
-      if (b[i] === MARKE && b[i + 1] === 3) { i += 2; continue; }
+      if (b[i] === MARKE && (zeileBei(i + 2) || i + 2 >= b.length || b[i + 1] === 3)) { i += 2; continue; }
       const von = i + 3;
       const bis = von + b[i + 1] + b[i + 2] * 256;
       // Ein Inhalt mit einer ganzen Zeile darin heißt: Die Länge ist falsch gelesen.
@@ -55,10 +56,11 @@ export function liesAhnenblatt(b) {
       if (art === FELD) z.tag = t.toUpperCase();
       else if (art === KENNUNG) z.xref = `@${t.replaceAll('@', '')}@`;
       else if (angekuendigt === DATEI && (art === DATEINAME || art === PFAD)) z.wert = t || z.wert;
-      else if (!angekuendigt && (doppelt(art) || (art !== WERT && z.wert.replace(/\W/g, '') === t.replace(/\W/g, '')))) continue;
+      else if (!angekuendigt && (doppelt(art) || (neuesFeld && art >= 0x65 && art <= 0xb6))) continue;
       // Steuerzeichen bedeuten: Das ist kein Text, sondern etwas Unbekanntes.
       else if (/[\0-\x08\x0e-\x1f]/.test(t) || (t && z.wert)) merke(`Inhalt ${z.tag} ${art.toString(16)}`, stelle);
       else z.wert ||= t.replace(/\r\n?/g, '\n');
+      if (art === WERT && t) neuesFeld = true; // Dahinter steht der Wert noch einmal für alte Versionen.
       if (angekuendigt === ART) angekuendigt = 0;
     }
     form = `${z.ebene} ${z.tag}${form}`;

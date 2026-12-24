@@ -6,6 +6,7 @@ import { toGerman, toGedcom, comparableYear, kurz } from '../js/datum.js';
 import { Stammbaum } from '../js/modell.js';
 import { istAhnenblatt, liesAhnenblatt, pruefbericht } from '../js/ahnenblatt.js';
 import { berechne, W, H } from '../js/layout.js';
+import { berechneAlle } from '../js/gesamt.js';
 
 const beispiel = () => Stammbaum.ausText(decode(readFileSync(new URL('../beispiel/beispielfamilie.ged', import.meta.url))));
 const id = (b, name) => b.personen().find((p) => b.person(p.xref).name === name).xref;
@@ -206,11 +207,11 @@ test('liest den Aufbau aus Ahnenblatt 2.99 mit Marken und doppelten Angaben', ()
   // Über 48.899 Bytes: So groß wirkt eine falsch gelesene Marke, sie verschluckte sonst viele Personen.
   for (let n = 1; n <= 600; n++) {
     teile.push(Buffer.from([1, 3]), zeile(0, 'INDI', feld(0xc1, wort(`@I${n}@`)), feld(0xc2, Buffer.alloc(0))), zeile(1, 'NAME', feld(0xc2, Buffer.alloc(0))),
-      zeile(2, 'GIVN', feld(0xc2, wort('Jörg Karl')), feld(0x66, wort('Jörg Karl'))), zeile(2, 'SURN', wert(0x65, `Weiß${n}`)), zeile(1, 'BIRT'), zeile(2, 'DATE', wert(0x67, '12.03.1890')),
+      zeile(2, 'GIVN', feld(0xc2, wort('Jörg Karl')), feld(0x66, wort('Jörg "Karl"'))), zeile(2, 'SURN', wert(0x65, `Weiß${n}`)), zeile(1, 'BIRT'), zeile(2, 'DATE', wert(0x67, '12.03.1890')),
       zeile(1, 'OBJE'), zeile(2, 'FILE', feld(0xc4, Buffer.from([1, 0])), feld(0xa1, wort('bild.jpg')), feld(0xa3, wort('C:\\Bilder\\bild.jpg'))),
       zeile(1, 'SOUR', wert(0x84, 'Kirchenbuch')), feld(0x7d, Buffer.from([1, 0])), feld(0x6a, wort('Vater Weiß')), feld(0x97, Buffer.from([2, 0])), feld(0x6d, wort('')));
   }
-  teile.push(zeile(0, 'FAM', feld(0xc1, wort('@F1@'))), zeile(1, 'HUSB', feld(0xc2, wort('@I1@'))), zeile(1, 'CHIL', feld(0xc2, wort('@I600@'))));
+  teile.push(Buffer.from([1, 4]), zeile(0, 'FAM', feld(0xc1, wort('@F1@'))), zeile(1, 'HUSB', feld(0xc2, wort('@I1@'))), zeile(1, 'CHIL', feld(0xc2, wort('@I600@'))));
   const { records, stellen } = liesAhnenblatt(new Uint8Array(Buffer.concat(teile)));
   assert.deepEqual(stellen, []);
   const b = new Stammbaum(records);
@@ -220,4 +221,21 @@ test('liest den Aufbau aus Ahnenblatt 2.99 mit Marken und doppelten Angaben', ()
   assert.equal(p.geburt.datum, '12 MAR 1890');
   assert.equal(p.quellen[0].text, 'Kirchenbuch');
   assert.equal(b.personen()[0].children.find((c) => c.tag === 'OBJE').children[0].value, 'C:\\Bilder\\bild.jpg');
+});
+
+test('Die Gesamtansicht zeigt jede Person genau einmal und ohne Überlappung', () => {
+  const b = beispiel();
+  // Dazu eine Person ohne Verbindung und eine Ehe zwischen Cousin und Cousine.
+  b.neuePerson(daten());
+  for (const { xref } of b.personen()) {
+    const { karten, linien } = berechneAlle(b, xref);
+    assert.equal(karten.length, b.personen().length);
+    assert.equal(new Set(karten.map((k) => k.id)).size, karten.length);
+    assert.ok([...karten, ...linien.flatMap((l) => l.punkte.map(([x, y]) => ({ x, y })))].every((k) => Number.isFinite(k.x) && Number.isFinite(k.y)));
+    for (let i = 0; i < karten.length; i++) for (let j = 0; j < i; j++) {
+      assert.ok(Math.abs(karten[i].x - karten[j].x) >= W || Math.abs(karten[i].y - karten[j].y) >= H, `${karten[i].id} ${karten[j].id}`);
+    }
+    const y = new Map(karten.map((k) => [k.id, k.y]));
+    for (const k of karten) for (const e of b.elternIds(k.id)) assert.ok(y.get(e) < y.get(k.id));
+  }
 });
