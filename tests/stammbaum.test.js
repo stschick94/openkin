@@ -61,6 +61,20 @@ test('Bearbeiten ohne Änderung lässt die Datei gleich', () => {
   assert.equal(b.alsText(), vorher);
 });
 
+test('Foto, KI-Kennzeichnung und Mitte gehören zum gesicherten Stand', () => {
+  const b = beispiel();
+  const wer = id(b, 'Otto Lindenau');
+  const foto = `data:image/jpeg;base64,${'QUJD'.repeat(500)}`;
+  b.aendern(wer, { ...daten(), foto, fotoKi: true });
+  b.mitte = wer;
+  const neu = Stammbaum.ausText(b.alsText());
+  assert.equal(neu.person(wer).foto, foto);
+  assert.equal(neu.person(wer).fotoKi, true);
+  assert.equal(neu.mitte, wer);
+  neu.aendern(wer, { ...daten(), foto, fotoKi: false });
+  assert.equal(neu.person(wer).fotoKi, false);
+});
+
 test('Verbindungen anlegen, unmögliche ablehnen, löschen', () => {
   const b = Stammbaum.leer();
   const [kind, vater, mutter, bruder] = ['Kind', 'Vater', 'Mutter', 'Bruder'].map((vorname) => b.neuePerson(daten({ vorname, geschlecht: vorname === 'Mutter' ? 'F' : 'M' })));

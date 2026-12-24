@@ -53,17 +53,29 @@ main { flex: 1; min-height: 0; display: flex; }
 #status { background: var(--tinte); color: var(--grund); font-weight: 600;
   padding: .8rem 1.25rem max(.8rem, env(safe-area-inset-bottom)); }
 #status:empty { display: none; }
-.ziehen { outline: 8px solid var(--l0); outline-offset: -8px; }
+#ziehen { position: fixed; inset: 0; z-index: 10; display: grid; place-content: center; text-align: center; padding: 2rem; pointer-events: none;
+  background: var(--l0); color: #fff; font-size: clamp(1.6rem, 5vw, 3rem); font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
 
 /* Start */
-.start { min-height: 100%; display: flex; flex-direction: column; }
-.start > svg { flex: 1 1 9rem; width: 100%; height: 9rem; min-height: 9rem; display: block; }
-.start .text { padding: 1.5rem max(1.25rem, 8vw) max(2.5rem, env(safe-area-inset-bottom)); display: grid; gap: 1.4rem; justify-items: center; text-align: center; }
-.start h2 { font-size: clamp(1.9rem, 5.2vw, 3.6rem); font-weight: 700; letter-spacing: -.035em; max-width: 24ch; }
-.start h2 span { display: inline-block; }
+.start > svg { width: 100%; height: clamp(9rem, 32vh, 19rem); display: block; }
+.start.allein { min-height: 100%; display: flex; flex-direction: column; }
+.start.allein > svg { flex: 1; }
+.start .text { padding: 1.5rem max(1.25rem, 8vw) 2.5rem; display: grid; gap: 1.2rem; justify-items: center; text-align: center; }
+.start .text h2 { font-size: clamp(1.9rem, 4.6vw, 3.2rem); font-weight: 700; letter-spacing: -.035em; }
 .start p { max-width: 54ch; text-wrap: pretty; }
 .start .reihe { justify-content: center; }
 .start .voll { font-size: 1.2rem; min-block-size: 54px; padding-inline: 1.6rem; }
+.funktionen { max-width: 68rem; margin: 0 auto; padding: 2rem 1.25rem max(4rem, env(safe-area-inset-bottom)); display: grid; gap: clamp(3rem, 8vw, 5.5rem); }
+.funktionen section { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.2rem clamp(1.5rem, 6vw, 5rem); align-items: center; }
+.funktionen h3 { font-size: clamp(1.4rem, 3vw, 1.9rem); margin-bottom: .6rem; }
+.funktionen svg { width: 100%; height: auto; display: block; }
+.funktionen .karte { cursor: default; }
+.funktionen .menschen li { display: grid; padding: .6rem 0; border-bottom: 1px solid var(--haar); }
+.funktionen .menschen .leise { max-width: none; }
+.funktionen .schild { max-width: 26rem; }
+.ablage { width: 100%; min-height: 9rem; display: grid; place-content: center; text-align: center; border: 3px dashed var(--l0); }
+.ablage strong { font-size: 1.3rem; }
+.ablage:hover { background: var(--zart); }
 
 /* Fäden und Personen */
 .faden { fill: none; stroke: var(--f); stroke-width: 5; }
@@ -86,6 +98,8 @@ main { flex: 1; min-height: 0; display: flex; }
 .karte.fremd.lebt .blatt { fill: var(--zart); }
 .karte.fremd.lebt text { fill: var(--tinte); }
 .karte .mehr { fill: var(--f); }
+.karte .kigrund { fill: #141417; }
+.karte text.ki { font-size: 12px; font-weight: 700; fill: #fff; text-anchor: middle; }
 .karte .wahl { fill: none; stroke: none; }
 .karte:hover .wahl { stroke: var(--haar); stroke-width: 3; }
 .karte.gewaehlt .wahl, .karte:focus-visible .wahl { stroke: var(--tinte); stroke-width: 3; }
@@ -100,8 +114,10 @@ main { flex: 1; min-height: 0; display: flex; }
 /* Eine Person */
 #detail { width: 24rem; overflow: auto; overscroll-behavior: contain; padding-bottom: max(2rem, env(safe-area-inset-bottom)); border-inline-start: 1px solid var(--haar); }
 .schild { position: relative; background: var(--f); color: var(--auf, #fff); display: flex; min-height: 8.5rem; }
-.schild img { width: 7rem; object-fit: cover; }
-.schild div { flex: 1; min-width: 0; padding: 1rem 3.2rem 1rem 1.25rem; align-self: end; }
+.schild figure { margin: 0; position: relative; width: 7.5rem; flex: none; }
+.schild img { width: 100%; height: 100%; object-fit: cover; position: absolute; }
+.schild figcaption { position: absolute; left: 0; bottom: 0; background: #141417; color: #fff; font-size: .88rem; font-weight: 600; padding: .1rem .5rem; }
+.schild > div { flex: 1; min-width: 0; padding: 1rem 3.2rem 1rem 1.25rem; align-self: end; }
 .schild h2 { font-size: 1.25rem; font-weight: 400; letter-spacing: 0; line-height: 1.15; }
 .schild strong { display: block; font-size: 2rem; letter-spacing: -.03em; line-height: 1; }
 .schild p { margin-top: .4rem; }
@@ -166,6 +182,7 @@ textarea { resize: vertical; }
   main { flex-direction: column; }
   #detail { width: auto; height: 52%; border: 0; }
   .schild { min-height: 5.5rem; }
+  .funktionen section { grid-template-columns: minmax(0, 1fr); }
   .schild strong { font-size: 1.7rem; }
   .sippe { grid-template-columns: minmax(0, 1fr); }
 }
