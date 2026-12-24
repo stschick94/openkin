@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { decode, parse, serialize } from '../js/gedcom.js';
 import { toGerman, toGedcom, comparableYear, kurz } from '../js/datum.js';
 import { Stammbaum } from '../js/modell.js';
-import { istAhnenblatt, liesAhnenblatt } from '../js/ahnenblatt.js';
+import { istAhnenblatt, liesAhnenblatt, pruefbericht } from '../js/ahnenblatt.js';
 import { berechne, W, H } from '../js/layout.js';
 
 const beispiel = () => Stammbaum.ausText(decode(readFileSync(new URL('../beispiel/beispielfamilie.ged', import.meta.url))));
@@ -188,4 +188,11 @@ test('meldet beschädigte und alte Ahnenblatt-Dateien', () => {
   assert.ok(istAhnenblatt(alt));
   assert.throws(() => liesAhnenblatt(alt), /anderen Ahnenblatt-Version/);
   assert.ok(!istAhnenblatt(Buffer.from('0 HEAD\n1 SOUR AHNENBLATT')));
+});
+
+test('Der Prüfbericht verrät keine Namen und Daten', () => {
+  const ganz = alsAhn([...AHN.slice(0, 5), [0, 'INDI', 'Geheim\x02Müller 1890', '@I9@'], ...AHN.slice(5)]);
+  const bericht = pruefbericht(ganz.subarray(0, ganz.length - 30));
+  assert.match(bericht, /Inhalt INDI/);
+  assert.doesNotMatch(bericht, /Jürgen|Wei|Emil|Geheim|ller|1890|1920|I9/);
 });
