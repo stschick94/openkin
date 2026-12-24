@@ -7,6 +7,20 @@ const drop = (n, test) => { n.children = n.children.filter((c) => !test(c)); };
 export const BILD = /\.(jpe?g|jfif|png|gif|bmp|webp|tiff?|heic|heif|avif)$/i;
 const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
 
+// Prüft eingebettete Dateien. Das Ergebnis bleibt gemerkt, weil die Texte groß sein können.
+const geprueft = new WeakMap();
+function eingebettet(n, muster) {
+  if (!n?.value) return '';
+  const alt = geprueft.get(n);
+  if (alt?.wert === n.value) return alt.ok;
+  const ok = muster.test(n.value) ? n.value : '';
+  geprueft.set(n, { wert: n.value, ok });
+  return ok;
+}
+const BILDDATEN = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const DOKDATEN = /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/;
+const kopiere = (n) => ({ ...n, children: n.children.map(kopiere) });
+
 export class Stammbaum {
   constructor(records) {
     this.records = records;
@@ -27,6 +41,9 @@ export class Stammbaum {
   }
 
   static ausText(text) { return new Stammbaum(parse(text)); }
+
+  // Teilt sich die Texte mit dem Original. So kosten Zwischenstände auch mit vielen Fotos kaum Speicher.
+  kopie() { return new Stammbaum(this.records.map(kopiere)); }
 
   alsText() {
     const head = this.records.find((r) => r.tag === 'HEAD');
@@ -95,7 +112,6 @@ export class Stammbaum {
       return { text: find(target, 'TITL')?.value || target?.value || '', eigen: false };
     }).filter((t) => t.text);
     const fotoFeld = find(r, '_FOTO');
-    const foto = fotoFeld?.value ?? '';
     const p = {
       id, vorname, nachname, ehename,
       zuletzt: ehename || nachname,
@@ -105,7 +121,11 @@ export class Stammbaum {
       beruf: all(r, 'OCCU').map((o) => o.value).filter(Boolean),
       notizen: texts('NOTE'), quellen: texts('SOUR'),
       fragen: all(r, '_FRAGE').map((f) => f.value).filter(Boolean),
-      foto: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(foto) ? foto : '',
+      foto: eingebettet(fotoFeld, BILDDATEN),
+      dokumente: all(r, '_DOK').map((n, nr) => {
+        const daten = eingebettet(n, DOKDATEN);
+        return { nr, daten, titel: oneLine(find(n, 'TITL')?.value ?? '') || 'Ohne Titel', pdf: daten.startsWith('data:application/pdf') };
+      }).filter((d) => d.daten),
       fotoKi: !!find(fotoFeld, '_KI'),
     };
     p.jahre = [
@@ -219,10 +239,6 @@ export class Stammbaum {
     this.#setEvent(r, 'BIRT', d.geburt);
     this.#setEvent(r, 'DEAT', d.tod);
     this.#setValue(r, 'OCCU', d.beruf);
-    const note = all(r, 'NOTE').find((n) => !isPointer(n.value));
-    if (note && d.notiz) note.value = d.notiz;
-    else if (note) drop(r, (c) => c === note);
-    else if (d.notiz) r.children.push(node('NOTE', d.notiz));
     this.#setList(r, 'SOUR', d.quellen);
     this.#setList(r, '_FRAGE', d.fragen);
     this.#setValue(r, '_FOTO', d.foto);
@@ -237,6 +253,34 @@ export class Stammbaum {
         .map((o) => all(o, 'FILE').flatMap((f) => [f.value, ...all(f, '_ALTPATH').map((a) => a.value)]).filter((p) => BILD.test(p.trim())))
         .filter((pfade) => pfade.length),
     })).filter((p) => p.bilder.length);
+  }
+
+  // `nr` zählt die eigenen Notizen der Person. Ohne `nr` entsteht eine neue, ein leerer Text löscht.
+  setzeNotiz(id, nr, text) {
+    const r = this.#rec(id, 'INDI');
+    const alt = nr === null ? null : all(r, 'NOTE').filter((n) => !isPointer(n.value) && n.value)[nr];
+    if (alt && text) alt.value = text;
+    else if (alt) drop(r, (c) => c === alt);
+    else if (text) r.children.push(node('NOTE', text));
+  }
+
+  neuesDokument(id, titel, daten) {
+    const n = node('_DOK', daten, [node('TITL', oneLine(titel))]);
+    if (!eingebettet(n, DOKDATEN)) throw new Error('Dieses Dateiformat geht nicht.');
+    this.#rec(id, 'INDI').children.push(n);
+  }
+
+  dokumentAendern(id, nr, titel) { this.#setValue(all(this.#rec(id, 'INDI'), '_DOK')[nr], 'TITL', oneLine(titel)); }
+
+  dokumentLoeschen(id, nr) {
+    const r = this.#rec(id, 'INDI');
+    const n = all(r, '_DOK')[nr];
+    drop(r, (c) => c === n);
+  }
+
+  // Zeichen in allen eingebetteten Fotos und Dokumenten
+  anhangGroesse() {
+    return this.personen().reduce((s, r) => s + r.children.reduce((t, c) => t + (c.tag === '_DOK' || c.tag === '_FOTO' ? c.value.length : 0), 0), 0);
   }
 
   setzeFoto(id, foto) { this.#setValue(this.#rec(id, 'INDI'), '_FOTO', foto); }

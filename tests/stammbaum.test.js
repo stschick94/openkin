@@ -59,7 +59,7 @@ test('Bearbeiten ohne Änderung lässt die Datei gleich', () => {
   const vorher = b.alsText();
   for (const { xref } of b.personen()) {
     const p = b.person(xref);
-    b.aendern(xref, { ...p, beruf: p.beruf[0] ?? '', notiz: p.notizen[0]?.text ?? '', quellen: p.quellen.map((q) => q.text) });
+    b.aendern(xref, { ...p, beruf: p.beruf[0] ?? '', quellen: p.quellen.map((q) => q.text) });
   }
   assert.equal(b.alsText(), vorher);
 });
@@ -263,4 +263,24 @@ test('Ordnet Fotos über Dateiname und Ordner zu und rät nicht', () => {
   b.setzeFoto('@I1@', 'data:image/jpeg;base64,AAAA');
   assert.ok(Stammbaum.ausText(b.alsText()).person('@I1@').foto);
   assert.equal(b.fehlendeFotos().length, 3);
+});
+
+test('Notizen und Dokumente überstehen Sichern, Laden und Rückgängig', () => {
+  const b = Stammbaum.ausText('0 HEAD\n0 @I1@ INDI\n1 NAME A /B/\n1 NOTE erste\n1 NOTE @N1@\n0 @N1@ NOTE fremd\n0 TRLR');
+  const pdf = `data:application/pdf;base64,${'JVBERi0x'.repeat(5000)}`;
+  const vorher = b.kopie();
+  b.setzeNotiz('@I1@', null, 'zweite\nZeile zwei');
+  b.setzeNotiz('@I1@', 0, 'geändert');
+  b.neuesDokument('@I1@', 'Taufschein', pdf);
+  b.neuesDokument('@I1@', 'Brief', 'data:image/jpeg;base64,AAAA');
+  b.dokumentAendern('@I1@', 0, 'Geburtsurkunde');
+  for (const x of ['data:text/html;base64,AAAA', 'javascript:alert(1)', 'data:image/svg+xml;base64,AAAA']) assert.throws(() => b.neuesDokument('@I1@', 'x', x));
+  const p = Stammbaum.ausText(b.alsText()).person('@I1@');
+  assert.deepEqual(p.notizen.map((n) => n.text), ['geändert', 'fremd', 'zweite\nZeile zwei']);
+  assert.deepEqual(p.dokumente.map((d) => [d.titel, d.pdf]), [['Geburtsurkunde', true], ['Brief', false]]);
+  assert.equal(p.dokumente[0].daten, pdf);
+  b.dokumentLoeschen('@I1@', 0);
+  b.setzeNotiz('@I1@', 0, '');
+  assert.deepEqual([b.person('@I1@').dokumente.length, b.person('@I1@').notizen.length], [1, 2]);
+  assert.deepEqual([vorher.person('@I1@').notizen[0].text, vorher.person('@I1@').dokumente.length], ['erste', 0]);
 });

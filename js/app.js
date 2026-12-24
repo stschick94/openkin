@@ -41,7 +41,14 @@ function melde(text, lang = false) {
 }
 
 // ---------- Speichern ----------
-async function merken() {
+let laufend = Promise.resolve();
+let wartend = null;
+// Während ein Stand geschrieben wird, sammeln sich weitere Änderungen zu einem einzigen Schreibvorgang.
+function merken() {
+  wartend ??= laufend.then(() => { wartend = null; laufend = schreibe(); return laufend; });
+  return wartend;
+}
+async function schreibe() {
   try {
     await speichern({ text: z.baum.alsText(), dateiname: z.dateiname, gesichert: z.gesichert, mitte: z.mitte });
   } catch (e) {
@@ -52,11 +59,11 @@ async function merken() {
 }
 
 function aendere(tun) {
-  const vorher = { text: z.baum.alsText(), mitte: z.mitte, wahl: z.wahl, gesichert: z.gesichert };
+  const vorher = { baum: z.baum.kopie(), mitte: z.mitte, wahl: z.wahl, gesichert: z.gesichert };
   try {
     tun();
   } catch (e) {
-    z.baum = Stammbaum.ausText(vorher.text);
+    z.baum = vorher.baum;
     throw e;
   }
   z.verlauf.push(vorher);
@@ -69,7 +76,7 @@ function aendere(tun) {
 function rueckgaengig() {
   const v = z.verlauf.pop();
   if (!v) return;
-  Object.assign(z, { baum: Stammbaum.ausText(v.text), mitte: v.mitte, wahl: v.wahl, gesichert: v.gesichert });
+  Object.assign(z, { baum: v.baum, mitte: v.mitte, wahl: v.wahl, gesichert: v.gesichert });
   zeichne();
   merken();
   melde('Letzte Änderung zurückgenommen.');
@@ -157,21 +164,106 @@ async function ladeFotos(bilder) {
   const { gefunden, offen } = ordneZu(baum.fehlendeFotos(), bilder);
   const fertig = [];
   const kaputt = [];
+  const weitere = [];
   for (const { id, files } of gefunden) {
     melde(`Foto ${fertig.length + kaputt.length + 1} von ${gefunden.length} …`, true);
     let foto = '';
-    for (const f of files) { try { foto = await verkleinere(f); break; } catch { /* nächstes Bild versuchen */ } }
+    for (const f of new Set(files)) {
+      try { if (foto) weitere.push({ id, titel: ohneEndung(f.name), daten: await alsDokument(f) }); else foto = await verkleinere(f); } catch { /* nächstes Bild versuchen */ }
+    }
     if (foto) fertig.push({ id, foto }); else kaputt.push({ id, name: files[0].name });
   }
   melde('');
   if (z.baum !== baum) { melde('Der Stammbaum hat sich geändert. Bitte lade die Fotos noch einmal.'); return; }
-  if (fertig.length) aendere(() => fertig.forEach((f) => z.baum.setzeFoto(f.id, f.foto)));
-  const mehrere = gefunden.filter((g) => g.files.length > 1).length;
+  const passt = passtNoch(weitere);
+  if (fertig.length) aendere(() => {
+    fertig.forEach((f) => z.baum.setzeFoto(f.id, f.foto));
+    if (passt) weitere.forEach((d) => z.baum.neuesDokument(d.id, d.titel, d.daten));
+  });
   const rest = [...offen.map((o) => [o.id, `${o.name}: ${o.unklar ? 'mehrere Bilder mit diesem Namen' : 'nicht dabei'}`]), ...kaputt.map((k) => [k.id, `${k.name}: Der Browser kann das Bild nicht lesen`])];
   await hinweis(fertig.length ? 'Fotos eingetragen' : 'Keine Fotos eingetragen',
-    [`${fertig.length} von ${bilder.length} Bildern sind jetzt im Stammbaum.`, fertig.length && '„Sichern“ legt sie mit in die Datei.', mehrere && `Bei ${mehrere} Personen gibt es mehrere Fotos. OpenKin zeigt je Person eins, das erste.`].filter(Boolean).join(' '),
+    [`${fertig.length} ${fertig.length === 1 ? 'Person hat' : 'Personen haben'} jetzt ein Foto.`, fertig.length && '„Sichern“ legt sie mit in die Datei.', weitere.length && (passt ? `${weitere.length} weitere Bilder stehen bei den Personen unter „Dokumente“.` : 'Weitere Bilder derselben Personen haben keinen Platz mehr.')].filter(Boolean).join(' '),
     rest.length > 0 && h('details', {}, h('summary', {}, `Noch ohne Foto (${rest.length})`), h('ul', {}, rest.map(([id, t]) => h('li', {}, `${z.baum.person(id).name}, ${t}`)))));
 }
+
+// ---------- Dokumente und Notizen ----------
+const istPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+const ohneEndung = (name) => name.replace(/\.[^.]+$/, '');
+const MAX_PDF = 15e6;
+const MAX_GESAMT = 150e6;
+const passtNoch = (neu) => z.baum.anhangGroesse() + neu.reduce((s, d) => s + d.daten.length, 0) <= MAX_GESAMT;
+
+async function alsDokument(file) {
+  if (!istPdf(file)) {
+    try { return await verkleinere(file, 2000, 0.85); } catch { throw new Error('Der Browser kann dieses Bild nicht lesen.'); }
+  }
+  if (file.size > MAX_PDF) throw new Error('Das PDF ist größer als 15 MB.');
+  const bytes = await liesBytes(file).catch(() => { throw new Error('Der Browser kann die Datei nicht lesen.'); });
+  if (new TextDecoder('latin1').decode(bytes.subarray(0, 1024)).indexOf('%PDF-') < 0) throw new Error('Das ist kein gültiges PDF.');
+  return new Promise((ok, nein) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result);
+    r.onerror = () => nein(new Error('Der Browser kann die Datei nicht lesen.'));
+    r.readAsDataURL(new Blob([bytes], { type: 'application/pdf' }));
+  });
+}
+
+async function haengeAn(id, files) {
+  const baum = z.baum;
+  const neu = [];
+  const fehler = [];
+  for (const f of files) {
+    melde(`${f.name} wird hinzugefügt …`, true);
+    try {
+      if (!istBild(f) && !istPdf(f)) throw new Error('Nur Bilder und PDF-Dateien gehen.');
+      neu.push({ titel: ohneEndung(f.name), daten: await alsDokument(f) });
+    } catch (e) { fehler.push(`${f.name}: ${e.message}`); }
+  }
+  melde('');
+  if (z.baum !== baum || !baum.hatPerson(id)) { melde('Der Stammbaum hat sich geändert. Bitte füge das Dokument noch einmal hinzu.'); return; }
+  if (neu.length && !passtNoch(neu)) { await hinweis('Kein Platz mehr', 'Fotos und Dokumente dürfen zusammen etwa 110 MB groß sein. Sonst lässt sich der Stammbaum auf dem iPhone nicht mehr zuverlässig öffnen.'); return; }
+  if (neu.length) {
+    aendere(() => neu.forEach((d) => z.baum.neuesDokument(id, d.titel, d.daten)));
+    melde(`${neu.length === 1 ? 'Dokument' : `${neu.length} Dokumente`} bei ${z.baum.person(id).name} hinzugefügt.`);
+  }
+  if (fehler.length) await hinweis('Nicht hinzugefügt', '', h('ul', {}, fehler.map((t) => h('li', {}, t))));
+}
+
+function waehleDokumente(id) {
+  const i = h('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf,.pdf', hidden: true, 'aria-label': 'Dokumente wählen', onchange: () => { haengeAn(id, [...i.files]); i.remove(); }, oncancel: () => i.remove() });
+  document.body.append(i);
+  i.click();
+}
+
+async function zeigeDokument(id, d) {
+  const datei = new Blob([Uint8Array.from(atob(d.daten.slice(d.daten.indexOf(',') + 1)), (c) => c.charCodeAt(0))], { type: d.pdf ? 'application/pdf' : /^data:([^;]+)/.exec(d.daten)[1] });
+  const url = URL.createObjectURL(datei);
+  const danach = (tun) => () => { document.querySelector('dialog[open]').close(); aendere(tun); };
+  await formular('Dokument', [
+    !d.pdf && h('img', { className: 'breit dokument', src: d.daten, alt: d.titel }),
+    feld('Titel', 'titel', d.titel, { breit: true }),
+    h('div', { className: 'breit reihe' },
+      h('a', { className: 'wort', href: url, target: '_blank', rel: 'noopener' }, d.pdf ? 'PDF öffnen' : 'In voller Größe öffnen'),
+      h('a', { className: 'wort', href: url, download: `${d.titel.replace(/[\\/:*?"<>|]/g, '-')}.${d.pdf ? 'pdf' : /^data:image\/(\w+)/.exec(d.daten)[1].replace('jpeg', 'jpg')}` }, 'Herunterladen'),
+      !d.pdf && h('button', { type: 'button', className: 'wort', onclick: async () => {
+        const foto = await verkleinere(datei);
+        danach(() => z.baum.setzeFoto(id, foto))();
+      } }, 'Als Foto der Person verwenden'),
+      h('button', { type: 'button', className: 'wort gefahr', onclick: danach(() => z.baum.dokumentLoeschen(id, d.nr)) }, 'Entfernen')),
+  ], 'Speichern', (fd) => {
+    const titel = String(fd.get('titel')).trim();
+    if (titel !== d.titel) aendere(() => z.baum.dokumentAendern(id, d.nr, titel));
+  });
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+const notiere = (id, nr, text = '') => formular(nr === null ? 'Neue Notiz' : 'Notiz bearbeiten', [
+  feld('Notiz', 'text', text, { zeilen: 10, breit: true, hilfe: nr === null ? '' : 'Ein leeres Feld löscht die Notiz.' }),
+], 'Speichern', (fd) => {
+  const neu = String(fd.get('text')).replace(/\r\n?/g, '\n').trim();
+  if (nr === null && !neu) throw new Error('Bitte schreib etwas in das Feld.');
+  if (neu !== text.trim()) aendere(() => z.baum.setzeNotiz(id, nr, neu));
+});
 
 // Nimmt Stammbaum-Dateien, einzelne Bilder und ganze Ordner an, auch zusammen.
 async function nimmAn(eintraege, files) {
@@ -186,7 +278,9 @@ async function nimmAn(eintraege, files) {
   };
   const ordner = eintraege.filter((e) => e?.isDirectory);
   const einzeln = [...files].filter((f) => !ordner.some((o) => o.name === f.name));
-  const daten = einzeln.find((f) => !istBild(f));
+  const person = z.baum && z.ansicht === 'baum' && z.wahl;
+  if (person && einzeln.length && !ordner.length && einzeln.every((f) => istBild(f) || istPdf(f))) { await haengeAn(person, einzeln); return; }
+  const daten = einzeln.find((f) => !istBild(f) && !istPdf(f));
   if (daten && !await oeffne(daten, ordner.length > 0 || einzeln.length > 1)) return;
   try { for (const o of ordner) await lies(o); } catch {
     await hinweis('Der Ordner lässt sich nicht lesen', 'Liegt er in iCloud oder auf einem Netzlaufwerk, kopiere ihn auf den Schreibtisch und versuche es noch einmal.');
@@ -194,7 +288,7 @@ async function nimmAn(eintraege, files) {
   }
   bilder.push(...alsBilder(einzeln));
   if (bilder.length && z.baum?.fehlendeFotos().length) await ladeFotos(bilder);
-  else if (bilder.length) await hinweis('Kein Foto zuzuordnen', 'In diesem Stammbaum fehlt kein Foto, dessen Dateiname bekannt ist. Ein einzelnes Foto fügst du bei einer Person hinzu: Person antippen, „Bearbeiten“, Abschnitt „Foto“.');
+  else if (bilder.length || einzeln.some(istPdf)) await hinweis('Zu wem gehört das?', z.baum ? 'Tippe zuerst im Baum eine Person an. Ziehe die Datei dann noch einmal in das Fenster.' : 'Öffne zuerst einen Stammbaum und tippe dort eine Person an.');
   else if (ordner.length) await hinweis('Keine Bilder gefunden', 'In diesem Ordner liegen keine Bilder.');
 }
 
@@ -292,16 +386,19 @@ const auswahl = (label, name, optionen, wert, breit = false) => h('label', { cla
 // Behält die Schreibweise der Datei, wenn das Datum nicht geändert wurde.
 const datumLesen = (eingabe, alt = '') => (eingabe.trim() === toGerman(alt) ? alt : toGedcom(eingabe));
 
-async function verkleinere(file) {
+async function verkleinere(file, groesse = 480, guete = 0.8) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const f = Math.min(1, 480 / Math.max(img.naturalWidth, img.naturalHeight));
+    const f = Math.min(1, groesse / Math.max(img.naturalWidth, img.naturalHeight));
     const c = h('canvas', { width: Math.round(img.naturalWidth * f), height: Math.round(img.naturalHeight * f) });
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.8);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; // Durchsichtige Stellen würden sonst schwarz.
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', guete);
   } finally { URL.revokeObjectURL(url); }
 }
 
@@ -338,8 +435,7 @@ function personFormular(titel, id, vorgabe, fertig) {
     h('label', { className: 'haken breit' }, h('input', { type: 'checkbox', name: 'tot', checked: p?.tod.da ?? false }), 'Verstorben, auch wenn das Datum fehlt')),
     h('fieldset', { className: 'breit', ondrop: (e) => { e.preventDefault(); nimmFoto(e.dataTransfer.files[0]); } }, h('legend', {}, 'Foto'),
       h('div', { className: 'breit reihe' }, bild, h('label', {}, 'Bild wählen oder hierher ziehen', wahl, fotoFehler), ki, weg)),
-    block('Forschung', feld('Notizen', 'notiz', p?.notizen.find((n) => n.eigen)?.text, { zeilen: 3, breit: true }),
-    feld('Quellen', 'quellen', eigene(p?.quellen), { zeilen: 2, breit: true, hilfe: 'Eine Quelle pro Zeile, z. B. Kirchenbuch Musterdorf 1890, Seite 12' }),
+    block('Forschung', feld('Quellen', 'quellen', eigene(p?.quellen), { zeilen: 2, breit: true, hilfe: 'Eine Quelle pro Zeile, z. B. Kirchenbuch Musterdorf 1890, Seite 12' }),
     feld('Offene Fragen', 'fragen', p?.fragen.join('\n'), { zeilen: 2, breit: true, hilfe: 'Eine Frage pro Zeile. Sie erscheinen unter „Forschen“.' })),
   ], 'Speichern', (fd) => {
     const w = (n) => String(fd.get(n) ?? '').trim();
@@ -348,7 +444,7 @@ function personFormular(titel, id, vorgabe, fertig) {
       vorname: w('vorname'), nachname: w('nachname'), ehename: w('ehename'), geschlecht: w('geschlecht'), beruf: w('beruf'),
       geburt: { da: p?.geburt.da, datum: datumLesen(w('gdatum'), p?.geburt.datum), ort: w('gort') },
       tod: { da: fd.has('tot'), datum: datumLesen(w('tdatum'), p?.tod.datum), ort: w('tort') },
-      notiz: w('notiz'), quellen: w('quellen').split('\n'), fragen: w('fragen').split('\n'), foto, fotoKi: fd.has('ki'),
+      quellen: w('quellen').split('\n'), fragen: w('fragen').split('\n'), foto, fotoKi: fd.has('ki'),
     });
   });
 }
@@ -481,9 +577,9 @@ async function zeichneStart() {
       h('button', { type: 'button', className: 'wort', onclick: () => { uebernimm(Stammbaum.leer(), 'stammbaum.ged', true); merken(); } }, 'Neuen Stammbaum anlegen'),
     ], h('div', { className: 'funktionen' },
       funktion('Stammbaum ansehen', 'Alle Personen auf einmal, oder nur Vorfahren und Nachkommen einer Person. Jede Familienlinie hat eine eigene Farbe.', bilder[0]),
-      funktion('Personen und Fotos eintragen', 'Lebensdaten, Orte, Berufe, Fotos, Notizen und Quellen. Mit KI erzeugte Bilder lassen sich kennzeichnen.', bilder[1]),
+      funktion('Personen, Fotos und Dokumente', 'Lebensdaten, Orte, Berufe, Fotos, Notizen und Quellen. Dazu Urkunden als Bild oder PDF.', bilder[1]),
       funktion('Lücken finden', 'OpenKin listet fehlende Angaben, unstimmige Jahreszahlen und offene Fragen auf.', bilder[2]),
-      funktion('Stand sichern und laden', '„Sichern“ legt den aktuellen Stand mit allen Fotos als Datei ab. Zum Weiterarbeiten ziehst du die Datei in dieses Fenster, auch auf einem anderen Gerät.',
+      funktion('Stand sichern und laden', '„Sichern“ legt den aktuellen Stand mit allen Fotos und Dokumenten als Datei ab. Zum Weiterarbeiten ziehst du die Datei in dieses Fenster, auch auf einem anderen Gerät.',
         h('button', { type: 'button', className: 'ablage', onclick: waehle }, h('strong', {}, 'Datei hierher ziehen'), 'oder auswählen')),
       h('p', { className: 'leise' }, 'Die Daten bleiben im Browser und gehen an keinen Server. Der Browser kann seinen Speicher löschen, deshalb gehört ein wichtiger Stand in eine Datei.')));
   try {
@@ -582,6 +678,7 @@ function zeichneBaum() {
   const setze = () => g.setAttribute('transform', `translate(${z.blick.x} ${z.blick.y}) scale(${z.blick.k})`);
   const hauptkarte = plan.karten.find((k) => k.mitte);
   function einpassen(min = 0.02) {
+    z.auto = min < 0.1;
     const [bw, bh] = [svg.clientWidth, svg.clientHeight];
     const b = plan.box;
     const k = Math.max(min, Math.min(1.1, (bw - 40) / b.w, (bh - 120) / b.h));
@@ -592,12 +689,16 @@ function zeichneBaum() {
     setze();
   }
   function zoom(f, px, py) {
+    z.auto = false;
     const k = Math.min(3, Math.max(0.02, z.blick.k * f));
     const r = k / z.blick.k;
     z.blick = { k, x: px - (px - z.blick.x) * r, y: py - (py - z.blick.y) * r };
     setze();
   }
   if (z.blick) setze(); else requestAnimationFrame(() => { if (!z.blick) { einpassen(z.nah ? 0.7 : alle ? 0.02 : 0.45); z.nah = false; zeigeGewaehlte(); } });
+
+  // Ändert sich die Fenstergröße, bleibt der ganze Baum im Bild, solange niemand gezoomt hat.
+  new ResizeObserver(() => { if (z.auto && !z.wahl && z.blick && svg.isConnected) einpassen(); }).observe(svg);
 
   svg.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -617,6 +718,7 @@ function zeichneBaum() {
     if (!alt || !z.blick) return;
     const neu = { x: e.clientX, y: e.clientY };
     weg += Math.hypot(neu.x - alt.x, neu.y - alt.y);
+    if (weg > 6) z.auto = false;
     if (weg > 6 && !svg.hasPointerCapture(e.pointerId)) svg.setPointerCapture(e.pointerId);
     const andere = [...finger].find(([id]) => id !== e.pointerId)?.[1];
     if (andere) {
@@ -746,6 +848,7 @@ function zeichneDetail() {
     ...fams.flatMap((f) => [...(f.partner ? [{ id: f.partner, art: 'Partner', fam: f.id, raus: f.partner }] : []), ...f.kinder.map((k) => ({ id: k, art: 'Kind', fam: f.id, raus: k }))]),
   ];
   const geschwister = z.baum.geschwisterIds(id);
+  const eigene = p.notizen.filter((n) => n.eigen);
   box.replaceChildren(...[
     schild(p, klasse(z.linien?.get(id) ?? null), h('button', { type: 'button', 'aria-label': 'Schließen', onclick: () => { z.wahl = null; zeichne(); } }, '×')),
     lebensdaten(p),
@@ -755,7 +858,13 @@ function zeichneDetail() {
       f.partner && knopf(f.ehe.da ? `⚭ ${ereignis(f.ehe)}` : 'Heirat eintragen', () => heirat(f)))),
     h('section', { className: 'reihe' }, knopf('Partner hinzufügen', () => verwandte('partner', id)), knopf('Kind hinzufügen', () => verwandte('kind', id))),
     gruppe('Geschwister', leute(geschwister), knopf('Geschwister hinzufügen', () => verwandte('geschwister', id))),
-    texte('Offene Fragen', p.fragen), texte('Notizen', p.notizen.map((n) => n.text)), texte('Quellen', p.quellen.map((q) => q.text)),
+    gruppe('Notizen', ...p.notizen.map((n) => (n.eigen
+      ? h('button', { type: 'button', className: 'text notiz', title: 'Notiz bearbeiten', onclick: () => notiere(id, eigene.indexOf(n), n.text) }, n.text)
+      : h('p', { className: 'text' }, n.text))), knopf('Notiz hinzufügen', () => notiere(id, null))),
+    gruppe('Dokumente', p.dokumente.length > 0 && h('ul', { className: 'dokumente' }, p.dokumente.map((d) => h('li', {}, h('button', { type: 'button', onclick: () => zeigeDokument(id, d) },
+      d.pdf ? h('span', { className: 'pdf' }, 'PDF') : h('img', { src: d.daten, alt: '', loading: 'lazy' }), h('span', {}, d.titel))))),
+    knopf('Bild oder PDF hinzufügen', () => waehleDokumente(id))),
+    texte('Offene Fragen', p.fragen), texte('Quellen', p.quellen.map((q) => q.text)),
     h('section', { className: 'reihe' }, verbindungen.length > 0 && knopf('Verbindung lösen', () => loeseVerbindung(p, verbindungen)), knopf('Person löschen', () => loesche(id), 'wort gefahr')),
   ].filter(Boolean));
 }
@@ -773,6 +882,10 @@ const mitDatei = (e) => e.dataTransfer?.types.includes('Files');
 addEventListener('dragover', (e) => {
   if (!mitDatei(e)) return;
   e.preventDefault();
+  const person = z.baum && z.ansicht === 'baum' && z.wahl;
+  const anhang = person && [...e.dataTransfer.items].every((i) => /^(image\/|application\/pdf)/.test(i.type));
+  const text = anhang ? `Loslassen, um das Dokument bei ${z.baum.person(person).name} hinzuzufügen` : 'Loslassen, um einen Stand oder Fotos zu laden';
+  if ($('ziehen').textContent !== text) $('ziehen').textContent = text;
   $('ziehen').hidden = !!document.querySelector('dialog[open]');
 });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('ziehen').hidden = true; });

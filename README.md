@@ -4,8 +4,8 @@ Ein kleines Programm für die Familienforschung. Es läuft im Browser auf Mac, W
 
 - Stammbaum öffnen (GEDCOM `.ged` und Ahnenblatt `.ahn`, auch als `.bak`) und als GEDCOM sichern
 - Alle Personen in einem Baum ansehen, oder nur Vorfahren und Nachkommen einer Person. Personen suchen
-- Personen, Fotos, Quellen und offene Fragen erfassen, KI-Bilder kennzeichnen
-- Aktuellen Stand mit allen Fotos als Datei sichern und per Ziehen und Ablegen wieder laden
+- Personen, Fotos, Dokumente (Bild oder PDF), Notizen, Quellen und offene Fragen erfassen, KI-Bilder kennzeichnen
+- Aktuellen Stand mit allen Fotos und Dokumenten als Datei sichern und per Ziehen und Ablegen wieder laden
 - Lücken und unstimmige Jahreszahlen finden
 
 ## Wo liegen die Daten?
