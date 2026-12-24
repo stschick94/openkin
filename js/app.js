@@ -1,4 +1,5 @@
 import { decode } from './gedcom.js';
+import { istAhnenblatt, liesAhnenblatt } from './ahnenblatt.js';
 import { toGerman, toGedcom, year } from './datum.js';
 import { Stammbaum } from './modell.js';
 import { berechne, rund, W, H } from './layout.js';
@@ -86,26 +87,46 @@ async function darfErsetzen() {
   return frage('Stammbaum ersetzen?', 'Du hast Änderungen, die noch in keiner Datei gesichert sind. Sie gehen verloren.', 'Ersetzen');
 }
 
+// Dateien aus iCloud kommen manchmal erst beim zweiten Versuch an.
+async function liesBytes(file) {
+  try { return new Uint8Array(await file.arrayBuffer()); } catch {
+    await new Promise((r) => setTimeout(r, 1500));
+    return new Uint8Array(await file.arrayBuffer());
+  }
+}
+
 async function oeffne(file) {
   if (!file) return;
   if (file.type.startsWith('image/')) {
     await hinweis('Das ist ein Bild', 'Ein Foto fügst du bei einer Person hinzu: Person antippen, „Bearbeiten“, Abschnitt „Foto“.');
     return;
   }
-  // Entscheidend ist der Inhalt. Eine .bak-Datei kann GEDCOM enthalten oder ein eigenes Format.
+  let bytes;
+  try { bytes = await liesBytes(file); } catch {
+    await hinweis('Der Browser kann die Datei nicht lesen', 'Der Inhalt ist noch nicht angekommen, über das Format sagt das nichts. Das passiert zum Beispiel, wenn die Datei nur in iCloud oder auf einem Netzlaufwerk liegt, wenn ein anderes Programm sie geöffnet hat oder wenn es ein Ordner ist. Schließe das andere Programm, kopiere die Datei auf den Schreibtisch und öffne die Kopie.');
+    return;
+  }
+  // Entscheidend ist der Inhalt. Eine .bak-Datei kann GEDCOM oder das Ahnenblatt-Format enthalten.
+  const ahn = istAhnenblatt(bytes);
   let baum;
+  let unklar = 0;
   try {
-    baum = Stammbaum.ausText(decode(await file.arrayBuffer()));
-    if (!baum.personen().length) throw new Error('In der Datei stehen keine Personen.');
+    if (ahn) {
+      const gelesen = liesAhnenblatt(bytes);
+      unklar = gelesen.unklar;
+      baum = new Stammbaum(gelesen.records);
+    } else baum = Stammbaum.ausText(decode(bytes));
+    if (!baum.personen().length) throw new Error('OpenKin findet darin keine Personen.');
   } catch (e) {
     await hinweis('Die Datei lässt sich nicht öffnen', `${e.message} Öffne sie in dem Programm, mit dem du sie erstellt hast, zum Beispiel in Ahnenblatt. Exportiere den Stammbaum dort als GEDCOM (.ged). Diese Datei kannst du dann hier öffnen.`);
     return;
   }
   if (!await darfErsetzen()) return;
-  uebernimm(baum, file.name.replace(/(\.(ged|bak))*$/i, '.ged'), true);
+  uebernimm(baum, file.name.replace(/(\.(ged|bak|ahn))*$/i, '.ged'), true);
   await merken();
   navigator.storage?.persist?.();
   melde(`${baum.personen().length} Personen geladen.`);
+  if (ahn) await hinweis('Ahnenblatt-Datei gelesen', `Personen: ${baum.personen().length}, Familien: ${baum.familien().length}. ${unklar ? `${unklar} Stellen waren nicht lesbar, dort können Angaben fehlen. ` : ''}Das Format ist nicht öffentlich beschrieben. Vergleiche deshalb die Anzahl mit Ahnenblatt und behalte das Original. Fotos liegen bei Ahnenblatt in eigenen Dateien und fehlen hier. „Sichern“ legt eine neue GEDCOM-Datei (.ged) an.`);
 }
 
 async function beispiel() {
@@ -384,7 +405,7 @@ async function zeichneStart() {
   const bilder = [h('div'), h('div'), h('div')];
   const funktion = (name, text, bild) => h('section', {}, h('div', {}, h('h3', {}, name), h('p', {}, text)), bild);
   zeigeStart('Stammbaum im Browser bearbeiten',
-    'OpenKin zeigt und bearbeitet Stammbäume auf Mac, Windows, iPhone und iPad. Es liest GEDCOM-Dateien (.ged), zum Beispiel aus Ahnenblatt.', [
+    'OpenKin zeigt und bearbeitet Stammbäume auf Mac, Windows, iPhone und iPad. Es öffnet Dateien aus Ahnenblatt (.ahn) und GEDCOM-Dateien (.ged).', [
       h('button', { type: 'button', className: 'voll', onclick: waehle }, 'Datei öffnen'),
       h('button', { type: 'button', className: 'wort', onclick: beispiel }, 'Beispielfamilie ansehen'),
       h('button', { type: 'button', className: 'wort', onclick: () => { uebernimm(Stammbaum.leer(), 'stammbaum.ged', true); merken(); } }, 'Neuen Stammbaum anlegen'),

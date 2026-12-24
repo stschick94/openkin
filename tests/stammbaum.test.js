@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { decode, parse, serialize } from '../js/gedcom.js';
 import { toGerman, toGedcom, comparableYear, kurz } from '../js/datum.js';
 import { Stammbaum } from '../js/modell.js';
+import { istAhnenblatt, liesAhnenblatt } from '../js/ahnenblatt.js';
 import { berechne, W, H } from '../js/layout.js';
 
 const beispiel = () => Stammbaum.ausText(decode(readFileSync(new URL('../beispiel/beispielfamilie.ged', import.meta.url))));
@@ -148,4 +149,43 @@ test('5000 Personen bleiben schnell', () => {
 test('der Offline-Speicher kennt alle Programmdateien', () => {
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   for (const f of readdirSync(new URL('../js', import.meta.url))) assert.ok(sw.includes(`js/${f}`), f);
+});
+
+// Nachgebaute .ahn-Datei: Art, Länge (2 Byte), Inhalt mit Null am Ende.
+export function alsAhn(zeilen, codierung = 'latin1') {
+  const feld = (art, inhalt) => Buffer.concat([Buffer.from([art, inhalt.length & 255, inhalt.length >> 8]), inhalt]);
+  const wort = (t) => Buffer.concat([Buffer.from(t, codierung), Buffer.alloc(codierung === 'utf16le' ? 2 : 1)]);
+  return new Uint8Array(Buffer.concat([Buffer.from('dbk\0\x01\x02\0\0\0\0\x0b\0Ahnenblatt\0\x07', 'latin1'), ...zeilen.map(([ebene, tag, wert, xref]) => Buffer.concat([
+    feld(0xbf, Buffer.from([ebene])), feld(0xc0, Buffer.from(`${tag}\0`)),
+    ...(xref ? [feld(0xc1, Buffer.from(`${xref}\0`))] : []),
+    ...(!wert ? [feld(0xc2, Buffer.alloc(0))] : /^@/.test(wert) ? [feld(0xc2, wort(wert))] : [feld(0xc3, Buffer.from([1])), feld(0xc4, wort(wert))]),
+  ]))]));
+}
+const AHN = [[0, 'HEAD'], [0, 'INDI', '', '@I1@'], [1, 'NAME'], [2, 'GIVN', 'Jürgen'], [2, 'SURN', 'Weiß'], [1, 'SEX', 'M'], [1, 'BIRT'], [2, 'DATE', '12.3.1890'],
+  [1, 'NOTE', 'ä'.repeat(700)], [2, 'CONT', 'Zeile 2'], [1, 'FAMS', '@F1@'], [0, 'INDI', '', '@I2@'], [1, 'NAME'], [2, 'GIVN', 'Emil'], [2, 'SURN', 'Weiß'], [1, 'BIRT'], [2, 'DATE', 'ABT 1920'],
+  [0, 'FAM', '', '@F1@'], [1, 'HUSB', '@I1@'], [1, 'CHIL', '@I2@'], [0, 'TRLR']];
+
+test('liest Ahnenblatt-Dateien in allen drei Zeichensätzen', () => {
+  for (const codierung of ['latin1', 'utf8', 'utf16le']) {
+    const bytes = alsAhn(AHN, codierung);
+    assert.ok(istAhnenblatt(bytes));
+    const { records, unklar } = liesAhnenblatt(bytes);
+    assert.equal(unklar, 0, codierung);
+    const b = Stammbaum.ausText(new Stammbaum(records).alsText());
+    const p = b.person('@I1@');
+    assert.equal(p.name, 'Jürgen Weiß');
+    assert.equal(p.geburt.datum, '12 MAR 1890');
+    assert.equal(p.notizen[0].text, `${'ä'.repeat(700)}\nZeile 2`);
+    assert.equal(b.person('@I2@').geburt.datum, 'ABT 1920');
+    assert.deepEqual(b.partnerIds('@F1@'), ['@I1@']);
+  }
+});
+
+test('meldet beschädigte und alte Ahnenblatt-Dateien', () => {
+  const ganz = alsAhn(AHN);
+  assert.ok(liesAhnenblatt(ganz.subarray(0, ganz.length - 30)).unklar > 0);
+  const alt = Buffer.from('dbf\0\0\0\0\0AHNENBLATT\0', 'latin1');
+  assert.ok(istAhnenblatt(alt));
+  assert.throws(() => liesAhnenblatt(alt), /anderen Ahnenblatt-Version/);
+  assert.ok(!istAhnenblatt(Buffer.from('0 HEAD\n1 SOUR AHNENBLATT')));
 });

@@ -2,7 +2,7 @@
 const CACHE = 'openkin-programm';
 const DATEIEN = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png', 'beispiel/beispielfamilie.ged',
   'schrift/familjen-grotesk-latin-wght-normal.woff2', 'schrift/familjen-grotesk-latin-ext-wght-normal.woff2',
-  'js/app.js', 'js/datum.js', 'js/gedcom.js', 'js/layout.js', 'js/modell.js', 'js/speicher.js'];
+  'js/ahnenblatt.js', 'js/app.js', 'js/datum.js', 'js/gedcom.js', 'js/layout.js', 'js/modell.js', 'js/speicher.js'];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
