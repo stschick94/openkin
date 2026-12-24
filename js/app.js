@@ -1,7 +1,8 @@
 import { decode } from './gedcom.js';
 import { istAhnenblatt, liesAhnenblatt, pruefbericht } from './ahnenblatt.js';
 import { toGerman, toGedcom, year } from './datum.js';
-import { Stammbaum } from './modell.js';
+import { Stammbaum, BILD } from './modell.js';
+import { ordneZu } from './fotos.js';
 import { berechne, rund, W, H } from './layout.js';
 import { berechneAlle } from './gesamt.js';
 import { laden, speichern } from './speicher.js';
@@ -96,16 +97,13 @@ async function liesBytes(file) {
   }
 }
 
-async function oeffne(file) {
-  if (!file) return;
-  if (file.type.startsWith('image/')) {
-    await hinweis('Das ist ein Bild', 'Ein Foto fügst du bei einer Person hinzu: Person antippen, „Bearbeiten“, Abschnitt „Foto“.');
-    return;
-  }
+// Liefert true, wenn der Stammbaum geladen ist.
+async function oeffne(file, mitFotos = false) {
+  if (!file) return false;
   let bytes;
   try { bytes = await liesBytes(file); } catch {
     await hinweis('Der Browser kann die Datei nicht lesen', 'Der Inhalt ist noch nicht angekommen, über das Format sagt das nichts. Das passiert zum Beispiel, wenn die Datei nur in iCloud oder auf einem Netzlaufwerk liegt, wenn ein anderes Programm sie geöffnet hat oder wenn es ein Ordner ist. Schließe das andere Programm, kopiere die Datei auf den Schreibtisch und öffne die Kopie.');
-    return;
+    return false;
   }
   // Entscheidend ist der Inhalt. Eine .bak-Datei kann GEDCOM oder das Ahnenblatt-Format enthalten.
   const ahn = istAhnenblatt(bytes);
@@ -120,14 +118,84 @@ async function oeffne(file) {
     if (!baum.personen().length) throw new Error('OpenKin findet darin keine Personen.');
   } catch (e) {
     await hinweis('Die Datei lässt sich nicht öffnen', `${e.message} Öffne sie in dem Programm, mit dem du sie erstellt hast, zum Beispiel in Ahnenblatt. Exportiere den Stammbaum dort als GEDCOM (.ged). Diese Datei kannst du dann hier öffnen.`);
-    return;
+    return false;
   }
-  if (!await darfErsetzen()) return;
+  if (!await darfErsetzen()) return false;
   uebernimm(baum, file.name.replace(/(\.(ged|bak|ahn))*$/i, '.ged'), true);
   await merken();
   navigator.storage?.persist?.();
   melde(`${baum.personen().length} Personen geladen.`);
-  if (ahn) await hinweis('Ahnenblatt-Datei gelesen', `Personen: ${baum.personen().length}, Familien: ${baum.familien().length}. ${unklar ? `Nicht lesbare Stellen: ${unklar}. Dort können Angaben fehlen. ` : ''}Vergleiche die Anzahl mit Ahnenblatt und behalte das Original. Fotos liegen bei Ahnenblatt in eigenen Dateien und fehlen hier. „Sichern“ legt eine neue GEDCOM-Datei (.ged) an.`, unklar > 0 && h('details', {}, h('summary', {}, 'Prüfbericht für die Fehlersuche'), h('p', {}, 'Der Bericht beschreibt den Aufbau der Datei. Buchstaben sind durch a ersetzt, Ziffern durch 9. Einzelne Zahlenwerte können sichtbar bleiben, Namen und Texte nicht.'), h('textarea', { readOnly: true, rows: 8, value: pruefbericht(bytes), 'aria-label': 'Prüfbericht', onfocus: (e) => e.target.select() })));
+  if (ahn) await hinweis('Ahnenblatt-Datei gelesen', `Personen: ${baum.personen().length}, Familien: ${baum.familien().length}. ${unklar ? `Nicht lesbare Stellen: ${unklar}. Dort können Angaben fehlen. ` : ''}Vergleiche die Anzahl mit Ahnenblatt und behalte das Original. „Sichern“ legt eine neue GEDCOM-Datei (.ged) an.`, unklar > 0 && h('details', {}, h('summary', {}, 'Prüfbericht für die Fehlersuche'), h('p', {}, 'Der Bericht beschreibt den Aufbau der Datei. Buchstaben sind durch a ersetzt, Ziffern durch 9. Einzelne Zahlenwerte können sichtbar bleiben, Namen und Texte nicht.'), h('textarea', { readOnly: true, rows: 8, value: pruefbericht(bytes), 'aria-label': 'Prüfbericht', onfocus: (e) => e.target.select() })));
+  if (ahn && !mitFotos && z.baum.fehlendeFotos().length) await fragNachFotos();
+  return true;
+}
+
+const istBild = (f) => f.type.startsWith('image/') || BILD.test(f.name);
+const alsBilder = (files) => [...files].filter(istBild).map((file) => ({ file, pfad: file.webkitRelativePath || file.name }));
+
+// Ahnenblatt speichert nur die Pfade der Bilder. Die Bilder selbst muss man einmal dazugeben.
+async function fragNachFotos() {
+  const zahl = z.baum.fehlendeFotos().length;
+  const bilder = await dialog('Fotos dazuladen', h('p', {}, `Bei ${zahl} ${zahl === 1 ? 'Person nennt' : 'Personen nennt'} die Datei ein Foto, enthält es aber nicht. Wähle den Ordner mit deinen Fotos aus oder ziehe ihn später in dieses Fenster. OpenKin ordnet die Bilder über den Dateinamen zu und speichert sie verkleinert im Stammbaum. Die Bilder verlassen dein Gerät nicht.`), (zu) => {
+    const waehle = (ordner) => {
+      const i = h('input', { type: 'file', multiple: true, webkitdirectory: ordner, accept: ordner ? undefined : 'image/*', onchange: () => zu(alsBilder(i.files)) });
+      i.hidden = true;
+      document.querySelector('dialog[open]').append(i); // Safari vergisst sonst die Auswahl.
+      i.click();
+    };
+    return [
+      h('button', { type: 'button', className: 'wort', onclick: () => zu(null) }, 'Später'),
+      h('button', { type: 'button', className: 'wort', onclick: () => waehle(false) }, 'Bilder auswählen'),
+      h('button', { type: 'button', className: 'voll', onclick: () => waehle(true) }, 'Ordner auswählen'),
+    ];
+  });
+  if (bilder) await ladeFotos(bilder);
+}
+
+async function ladeFotos(bilder) {
+  const baum = z.baum;
+  const { gefunden, offen } = ordneZu(baum.fehlendeFotos(), bilder);
+  const fertig = [];
+  const kaputt = [];
+  for (const { id, files } of gefunden) {
+    melde(`Foto ${fertig.length + kaputt.length + 1} von ${gefunden.length} …`, true);
+    let foto = '';
+    for (const f of files) { try { foto = await verkleinere(f); break; } catch { /* nächstes Bild versuchen */ } }
+    if (foto) fertig.push({ id, foto }); else kaputt.push({ id, name: files[0].name });
+  }
+  melde('');
+  if (z.baum !== baum) { melde('Der Stammbaum hat sich geändert. Bitte lade die Fotos noch einmal.'); return; }
+  if (fertig.length) aendere(() => fertig.forEach((f) => z.baum.setzeFoto(f.id, f.foto)));
+  const mehrere = gefunden.filter((g) => g.files.length > 1).length;
+  const rest = [...offen.map((o) => [o.id, `${o.name}: ${o.unklar ? 'mehrere Bilder mit diesem Namen' : 'nicht dabei'}`]), ...kaputt.map((k) => [k.id, `${k.name}: Der Browser kann das Bild nicht lesen`])];
+  await hinweis(fertig.length ? 'Fotos eingetragen' : 'Keine Fotos eingetragen',
+    [`${fertig.length} von ${bilder.length} Bildern sind jetzt im Stammbaum.`, fertig.length && '„Sichern“ legt sie mit in die Datei.', mehrere && `Bei ${mehrere} Personen gibt es mehrere Fotos. OpenKin zeigt je Person eins, das erste.`].filter(Boolean).join(' '),
+    rest.length > 0 && h('details', {}, h('summary', {}, `Noch ohne Foto (${rest.length})`), h('ul', {}, rest.map(([id, t]) => h('li', {}, `${z.baum.person(id).name}, ${t}`)))));
+}
+
+// Nimmt Stammbaum-Dateien, einzelne Bilder und ganze Ordner an, auch zusammen.
+async function nimmAn(eintraege, files) {
+  const bilder = [];
+  const lies = async (e) => {
+    if (e.isFile) {
+      if (BILD.test(e.name)) bilder.push({ pfad: e.fullPath, file: await new Promise((ok, nein) => e.file(ok, nein)) });
+      return;
+    }
+    const leser = e.createReader();
+    for (let teil; (teil = await new Promise((ok, nein) => leser.readEntries(ok, nein))).length;) for (const kind of teil) await lies(kind);
+  };
+  const ordner = eintraege.filter((e) => e?.isDirectory);
+  const einzeln = [...files].filter((f) => !ordner.some((o) => o.name === f.name));
+  const daten = einzeln.find((f) => !istBild(f));
+  if (daten && !await oeffne(daten, ordner.length > 0 || einzeln.length > 1)) return;
+  try { for (const o of ordner) await lies(o); } catch {
+    await hinweis('Der Ordner lässt sich nicht lesen', 'Liegt er in iCloud oder auf einem Netzlaufwerk, kopiere ihn auf den Schreibtisch und versuche es noch einmal.');
+    return;
+  }
+  bilder.push(...alsBilder(einzeln));
+  if (bilder.length && z.baum?.fehlendeFotos().length) await ladeFotos(bilder);
+  else if (bilder.length) await hinweis('Kein Foto zuzuordnen', 'In diesem Stammbaum fehlt kein Foto, dessen Dateiname bekannt ist. Ein einzelnes Foto fügst du bei einer Person hinzu: Person antippen, „Bearbeiten“, Abschnitt „Foto“.');
+  else if (ordner.length) await hinweis('Keine Bilder gefunden', 'In diesem Ordner liegen keine Bilder.');
 }
 
 async function beispiel() {
@@ -259,7 +327,8 @@ function personFormular(titel, id, vorgabe, fertig) {
   const datumHilfe = 'z. B. 12.03.1890, 1890, um 1890, vor 1900';
   return formular(titel, [
     feld('Vornamen', 'vorname', p?.vorname, { fokus: true }),
-    feld('Nachname (Geburtsname)', 'nachname', p?.nachname ?? vorgabe.nachname),
+    feld('Geburtsname', 'nachname', p?.nachname ?? vorgabe.nachname),
+    feld('Letzter Nachname, falls anders', 'ehename', p?.ehename, { hilfe: 'Zum Beispiel nach der Heirat. Dieser Name steht im Baum.' }),
     auswahl('Geschlecht', 'geschlecht', [['', 'Unbekannt'], ['F', 'Weiblich'], ['M', 'Männlich']], p?.geschlecht ?? vorgabe.geschlecht ?? ''),
     feld('Beruf', 'beruf', p?.beruf[0]),
     block('Leben', feld('Geboren am', 'gdatum', toGerman(p?.geburt.datum), { hilfe: datumHilfe }),
@@ -276,7 +345,7 @@ function personFormular(titel, id, vorgabe, fertig) {
     const w = (n) => String(fd.get(n) ?? '').trim();
     if (!w('vorname') && !w('nachname')) throw new Error('Bitte gib einen Vornamen oder Nachnamen ein.');
     fertig({
-      vorname: w('vorname'), nachname: w('nachname'), geschlecht: w('geschlecht'), beruf: w('beruf'),
+      vorname: w('vorname'), nachname: w('nachname'), ehename: w('ehename'), geschlecht: w('geschlecht'), beruf: w('beruf'),
       geburt: { da: p?.geburt.da, datum: datumLesen(w('gdatum'), p?.geburt.datum), ort: w('gort') },
       tod: { da: fd.has('tot'), datum: datumLesen(w('tdatum'), p?.tod.datum), ort: w('tort') },
       notiz: w('notiz'), quellen: w('quellen').split('\n'), fragen: w('fragen').split('\n'), foto, fotoKi: fd.has('ki'),
@@ -297,10 +366,10 @@ function neuePerson() {
 const lebt = (p) => !p.tod.da && !p.begraebnis.da;
 const beschrifte = (id, baum = z.baum) => {
   const p = baum.person(id);
-  return [p.name, p.jahre].filter(Boolean).join(', ');
+  return [p.name, p.ehename && p.nachname && `geb. ${p.nachname}`, p.jahre].filter(Boolean).join(', ');
 };
 const sortiert = () => z.baum.personen().map((r) => z.baum.person(r.xref))
-  .sort((a, b) => a.nachname.localeCompare(b.nachname, 'de') || a.vorname.localeCompare(b.vorname, 'de'));
+  .sort((a, b) => a.zuletzt.localeCompare(b.zuletzt, 'de') || a.vorname.localeCompare(b.vorname, 'de'));
 
 async function verwandte(art, id) {
   const p = z.baum.person(id);
@@ -324,7 +393,7 @@ async function verwandte(art, id) {
   const vorgabe = {
     elternteil: { nachname: eltern.length ? '' : p.nachname, geschlecht: eltern[0] ? { M: 'F', F: 'M' }[eltern[0].geschlecht] : 'M' },
     partner: { nachname: '', geschlecht: { M: 'F', F: 'M' }[p.geschlecht] },
-    kind: { nachname: p.geschlecht === 'M' ? p.nachname : z.baum.person(fams.find((f) => f.id === plan.fam)?.partner)?.nachname ?? p.nachname },
+    kind: { nachname: p.geschlecht === 'M' ? p.zuletzt : z.baum.person(fams.find((f) => f.id === plan.fam)?.partner)?.zuletzt ?? p.zuletzt },
     geschwister: { nachname: p.nachname },
   }[art];
   await personFormular(`${titel} für ${p.name}`, null, vorgabe, (d) => aendere(() => z.baum.verbinden(art, id, z.baum.neuePerson(d), plan.fam)));
@@ -450,7 +519,13 @@ const kuerze = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t
 
 // Erwartet, dass g schon im Dokument steht, sonst lässt sich Text nicht messen.
 function maleBaum(g, baum, plan, bedienbar = false) {
-  for (const l of plan.linien) g.append(s('path', { class: `faden ${klasse(l.linie)} ${l.ehe % 2 ? 'weitere' : ''}`, d: rund(l.punkte) }));
+  // Kreuzen sich zwei Familien, läuft der obere Faden mit einer Lücke über den unteren.
+  let familie;
+  for (const l of plan.linien) {
+    if (l.familie && l.familie !== familie) for (const m of plan.linien) if (m.familie === l.familie) g.append(s('path', { class: 'luft', d: rund(m.punkte) }));
+    familie = l.familie;
+    g.append(s('path', { class: `faden ${klasse(l.linie)} ${l.ehe % 2 ? 'weitere' : ''}`, d: rund(l.punkte) }));
+  }
   for (const k of plan.karten) {
     const p = baum.person(k.id);
     const titel = [beschrifte(k.id, baum), k.mehrOben && 'hat weitere Vorfahren', k.mehrUnten && 'hat weitere Nachkommen'].filter(Boolean).join(', ');
@@ -469,9 +544,11 @@ function maleBaum(g, baum, plan, bedienbar = false) {
       e.textContent = t;
       el.append(e);
     };
-    text('vor', 21, p.vorname || '?');
-    text('nach', 41, p.nachname || '?');
-    text('jahre', 58, p.jahre);
+    const mitGeb = p.ehename && p.nachname;
+    text('vor', mitGeb ? 19 : 26, p.vorname || '?');
+    text('nach', mitGeb ? 38 : 47, p.zuletzt || '?');
+    if (mitGeb) text('jahre', 54, `geb. ${p.nachname}`);
+    text('jahre', mitGeb ? 71 : 66, p.jahre);
     for (const [zeigen, y] of [[k.mehrOben, -14], [k.mehrUnten, H + 9]]) {
       if (zeigen) for (const x of [-10, 0, 10]) el.append(s('rect', { class: 'mehr', x: W / 2 + x - 2.5, y, width: 5, height: 5 }));
     }
@@ -598,13 +675,13 @@ function zeichneListe() {
   const filtern = () => {
     const worte = norm(z.suche).split(/\s+/).filter(Boolean);
     const treffer = personen.filter((p) => {
-      const heu = norm([p.name, p.geburt.ort, p.tod.ort, p.beruf.join(' '), year(p.geburt.datum) ?? '', year(p.tod.datum) ?? ''].join(' '));
+      const heu = norm([p.name, p.nachname, p.geburt.ort, p.tod.ort, p.beruf.join(' '), year(p.geburt.datum) ?? '', year(p.tod.datum) ?? ''].join(' '));
       return worte.every((w) => heu.includes(w));
     });
     zahl.textContent = `${treffer.length} von ${personen.length} Personen${treffer.length > 500 ? ', die ersten 500 sind zu sehen' : ''}`;
-    const namen = Map.groupBy ? Map.groupBy(treffer.slice(0, 500), (p) => p.nachname) : treffer.slice(0, 500).reduce((m, p) => m.set(p.nachname, [...(m.get(p.nachname) ?? []), p]), new Map());
+    const namen = Map.groupBy ? Map.groupBy(treffer.slice(0, 500), (p) => p.zuletzt) : treffer.slice(0, 500).reduce((m, p) => m.set(p.zuletzt, [...(m.get(p.zuletzt) ?? []), p]), new Map());
     liste.replaceChildren(...[...namen].map(([name, leute]) => h('section', { className: 'sippe' }, h('h2', {}, name || 'Ohne Nachnamen'),
-      h('ul', { className: 'menschen' }, leute.map((p) => personZeile(p.id, [p.jahre, p.geburt.ort].filter(Boolean).join(', '), p.vorname || '?'))))));
+      h('ul', { className: 'menschen' }, leute.map((p) => personZeile(p.id, [p.ehename && p.nachname && `geb. ${p.nachname}`, p.jahre, p.geburt.ort].filter(Boolean).join(', '), p.vorname || '?'))))));
   };
   $('inhalt').replaceChildren(h('div', { className: 'seite' },
     h('div', { className: 'suche' },
@@ -620,7 +697,9 @@ function zeichneForschen() {
     h('ul', { className: 'menschen' }, eintraege.slice(0, 300).map((e) => personZeile(e.id, e.text))),
     eintraege.length > 300 && h('p', { className: 'leise klein' }, 'Die ersten 300 sind zu sehen.'));
   const seite = (name, url, text) => h('li', {}, h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, name), `: ${text}`);
+  const fotos = z.baum.fehlendeFotos().length;
   $('inhalt').replaceChildren(h('div', { className: 'seite' },
+    fotos > 0 && h('p', {}, `Fotos fehlen bei ${fotos} ${fotos === 1 ? 'Person' : 'Personen'}. `, h('button', { type: 'button', className: 'wort', onclick: fragNachFotos }, 'Fotos dazuladen')),
     hw.fragen.length
       ? h('ul', { className: 'fragen' }, hw.fragen.map((f) => h('li', {}, h('button', { type: 'button', onclick: () => gehZu(f.id) }, h('strong', {}, f.text), h('span', { className: 'leise' }, beschrifte(f.id))))))
       : h('p', {}, 'Noch keine offenen Fragen. Du kannst sie bei jeder Person unter „Bearbeiten“ notieren.'),
@@ -644,7 +723,7 @@ async function loeseVerbindung(p, verbindungen) {
 const ereignis = (e) => [toGerman(e.datum), e.ort].filter(Boolean).join(', ') || 'ohne Datum';
 const schild = (p, farbe, ...mehr) => h('div', { className: `schild ${farbe}` },
   p.foto && h('figure', {}, h('img', { src: p.foto, alt: `${p.fotoKi ? 'KI-Bild' : 'Foto'} von ${p.name}` }), p.fotoKi && h('figcaption', {}, 'KI-Bild')),
-  h('div', {}, h('h2', {}, `${p.vorname || '?'} `, h('strong', {}, p.nachname || '?')), p.beruf.length > 0 && h('p', {}, p.beruf.join(', '))), ...mehr);
+  h('div', {}, h('h2', {}, `${p.vorname || '?'} `, h('strong', {}, p.zuletzt || '?')), p.ehename && p.nachname && h('p', {}, `geb. ${p.nachname}`), p.beruf.length > 0 && h('p', {}, p.beruf.join(', '))), ...mehr);
 // Die Zeichen * ~ † ▭ ⚭ sind in der Familienforschung üblich.
 const lebensdaten = (p) => h('dl', { className: 'leben' }, [['*', 'Geboren', p.geburt], ['~', 'Getauft', p.taufe], ['†', 'Gestorben', p.tod], ['▭', 'Begraben', p.begraebnis]]
   .filter(([, , e]) => e.da).flatMap(([zeichen, name, e]) => [h('dt', { title: name }, h('span', { 'aria-label': name, role: 'img' }, zeichen)), h('dd', {}, ereignis(e))]));
@@ -683,7 +762,7 @@ function zeichneDetail() {
 
 // ---------- Start ----------
 $('oeffnen').addEventListener('click', () => $('datei').click());
-$('datei').addEventListener('change', async () => { const f = $('datei').files[0]; await oeffne(f); $('datei').value = ''; });
+$('datei').addEventListener('change', async () => { const f = $('datei').files[0]; if (f) await nimmAn([], [f]); $('datei').value = ''; });
 $('sichern').addEventListener('click', sichern);
 $('rueckgaengig').addEventListener('click', rueckgaengig);
 $('ansichten').addEventListener('click', (e) => {
@@ -702,7 +781,11 @@ addEventListener('drop', (e) => {
   e.preventDefault();
   $('ziehen').hidden = true;
   // Während ein Formular offen ist, soll ein Fehlwurf nicht den Stammbaum ersetzen.
-  if (!document.querySelector('dialog[open]')) oeffne(e.dataTransfer.files[0]);
+  if (!document.querySelector('dialog[open]')) {
+    // Die Einträge gibt es nur während des Ereignisses.
+    const eintraege = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+    nimmAn(eintraege, [...e.dataTransfer.files]);
+  }
 });
 
 try {

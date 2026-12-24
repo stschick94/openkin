@@ -34,7 +34,8 @@ Die Beispielfamilie ist frei erfunden. Ihre 20 Porträts sind mit KI (Google Gem
 Das Format `.ahn` ist nicht veröffentlicht. `js/ahnenblatt.js` ist eigener Code. Die Kenntnis des Aufbaus stammt aus
 [ahn2ged.py](https://github.com/RichardPotthoff/myrepo) (dort mit Ahnenblatt 2.99h geprüft).
 Der Aufbau ist zusätzlich mit dem anonymen Prüfbericht einer echten Datei abgeglichen.
-Ältere Dateien mit der Kennung `dbf` liest OpenKin nicht. Fotos und andere Anhänge stehen nicht in der `.ahn`-Datei.
+Ältere Dateien mit der Kennung `dbf` liest OpenKin nicht. Fotos stehen nicht in der `.ahn`-Datei, sie nennt nur die Pfade.
+Wer den Bilderordner dazugibt, bekommt die Fotos über den Dateinamen zugeordnet. OpenKin speichert sie verkleinert im Stammbaum.
 
 ## Lizenz
 

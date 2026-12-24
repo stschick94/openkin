@@ -4,6 +4,7 @@ import { comparableYear, kurz } from './datum.js';
 const find = (n, tag) => n?.children.find((c) => c.tag === tag);
 const all = (n, tag) => n?.children.filter((c) => c.tag === tag) ?? [];
 const drop = (n, test) => { n.children = n.children.filter((c) => !test(c)); };
+export const BILD = /\.(jpe?g|jfif|png|gif|bmp|webp|tiff?|heic|heif|avif)$/i;
 const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
 
 export class Stammbaum {
@@ -80,6 +81,10 @@ export class Stammbaum {
     const m = /^([^/]*)(?:\/([^/]*)\/?(.*))?$/s.exec(nameNode?.value ?? '') ?? [];
     const vorname = oneLine(m[1] || find(nameNode, 'GIVN')?.value || '');
     const nachname = oneLine(m[2] || find(nameNode, 'SURN')?.value || '');
+    // Ahnenblatt schreibt den Namen nach der Heirat in _MARNM, andere Programme in ein eigenes NAME-Feld.
+    const ehe = [...all(nameNode, '_MARNM'), ...all(r, '_MARNM'), ...all(r, 'NAME').filter((n) => /^married$/i.test(find(n, 'TYPE')?.value.trim() ?? ''))]
+      .map((n) => oneLine(/\/([^/]*)/.exec(n.value)?.[1] || find(n, 'SURN')?.value || n.value)).filter(Boolean).at(-1) ?? '';
+    const ehename = ehe === nachname ? '' : ehe;
     const event = (tag) => {
       const e = find(r, tag);
       return { da: !!e, datum: find(e, 'DATE')?.value ?? '', ort: find(e, 'PLAC')?.value ?? '' };
@@ -92,8 +97,9 @@ export class Stammbaum {
     const fotoFeld = find(r, '_FOTO');
     const foto = fotoFeld?.value ?? '';
     const p = {
-      id, vorname, nachname,
-      name: [vorname, nachname, oneLine(m[3] || '')].filter(Boolean).join(' ') || 'Unbekannt',
+      id, vorname, nachname, ehename,
+      zuletzt: ehename || nachname,
+      name: [vorname, ehename || nachname, oneLine(m[3] || '')].filter(Boolean).join(' ') || 'Unbekannt',
       geschlecht: { M: 'M', F: 'F' }[find(r, 'SEX')?.value.trim().toUpperCase()] ?? '',
       geburt: event('BIRT'), taufe: event('CHR').da ? event('CHR') : event('BAPM'), tod: event('DEAT'), begraebnis: event('BURI'),
       beruf: all(r, 'OCCU').map((o) => o.value).filter(Boolean),
@@ -203,6 +209,12 @@ export class Stammbaum {
       if (find(n, 'GIVN')) this.#setValue(n, 'GIVN', clean(d.vorname));
       if (find(n, 'SURN')) this.#setValue(n, 'SURN', clean(d.nachname));
     }
+    if (d.ehename !== undefined && oneLine(d.ehename) !== alt.ehename) {
+      drop(r, (c) => c.tag === '_MARNM' || (c.tag === 'NAME' && /^married$/i.test(find(c, 'TYPE')?.value.trim() ?? '')));
+      const n = find(r, 'NAME');
+      drop(n, (c) => c.tag === '_MARNM');
+      this.#setValue(n, '_MARNM', oneLine(d.ehename).replaceAll('/', '-'));
+    }
     if (d.geschlecht !== alt.geschlecht) this.#setValue(r, 'SEX', d.geschlecht);
     this.#setEvent(r, 'BIRT', d.geburt);
     this.#setEvent(r, 'DEAT', d.tod);
@@ -216,6 +228,18 @@ export class Stammbaum {
     this.#setValue(r, '_FOTO', d.foto);
     if (d.foto) this.#setValue(find(r, '_FOTO'), '_KI', d.fotoKi ? 'Y' : '');
   }
+
+  // Personen ohne Foto, zu denen die Datei Bilddateien nennt. Je Bild stehen alle bekannten Pfade zusammen.
+  fehlendeFotos() {
+    return this.personen().filter((r) => !find(r, '_FOTO')).map((r) => ({
+      id: r.xref,
+      bilder: all(r, 'OBJE').map((o) => (isPointer(o.value) ? this.index.get(o.value) : o)).filter(Boolean)
+        .map((o) => all(o, 'FILE').flatMap((f) => [f.value, ...all(f, '_ALTPATH').map((a) => a.value)]).filter((p) => BILD.test(p.trim())))
+        .filter((pfade) => pfade.length),
+    })).filter((p) => p.bilder.length);
+  }
+
+  setzeFoto(id, foto) { this.#setValue(this.#rec(id, 'INDI'), '_FOTO', foto); }
 
   eheAendern(famId, ehe) { this.#setEvent(this.#rec(famId, 'FAM'), 'MARR', ehe); }
 

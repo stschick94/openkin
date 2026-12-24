@@ -79,6 +79,7 @@ main { flex: 1; min-height: 0; display: flex; }
 
 /* Fäden und Personen */
 .faden { fill: none; stroke: var(--f); stroke-width: 5; }
+.luft { fill: none; stroke: var(--grund); stroke-width: 13; }
 .faden.weitere { stroke-dasharray: 11 5; }
 .ich { --f: var(--tinte); --auf: var(--grund); }
 .fremd { --f: var(--leise); --auf: var(--grund); }

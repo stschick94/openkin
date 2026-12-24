@@ -169,6 +169,15 @@ export function berechneAlle(baum, mitte) {
   const offen = [...linie.keys()];
   for (const id of offen) for (const f of kinder.get(id) ?? []) for (const k of f.kinder) if (!linie.has(k)) { linie.set(k, linie.get(id)); offen.push(k); }
 
+  // Familien ohne Verbindung zur Hauptperson bekommen eigene Farben, vom ältesten Paar abwärts.
+  let farbNr = 0;
+  for (const f of familien) {
+    if (!f.partner.length || !f.kinder.length || f.partner.some((p) => linie.has(p) || eltern.has(p))) continue;
+    const kette = [f.partner[0]];
+    linie.set(f.partner[0], (farbNr++ + 4) % 8);
+    for (const id of kette) for (const g of kinder.get(id) ?? []) for (const k of g.kinder) if (!linie.has(k)) { linie.set(k, linie.get(id)); kette.push(k); }
+  }
+
   const karten = [];
   const linien = [];
   const gesehen = new Set();
@@ -187,13 +196,15 @@ export function berechneAlle(baum, mitte) {
     const x = (id) => g.xVon(id) + dx;
     const y = (id) => g.ys[g.reihe.get(id) - g.oben];
     for (const id of ids) karten.push({ id, x: x(id), y: y(id), linie: linie.get(id) ?? null, mitte: id === mitte });
-    for (const { f, a, b, ax, r, spur } of g.faeden) {
+    for (const { f, a, b, ax: mitteX, r, spur } of g.faeden) {
+      // Steht ein Kind fast genau unter den Eltern, läuft der Faden gerade statt mit einem kleinen Knick.
+      const ax = f.kinder.map(g.xVon).find((k) => Math.abs(k - mitteX) < 11) ?? mitteX;
       const farbe = f.partner.map((p) => linie.get(p)).find((l) => l !== undefined) ?? null;
       const ehe = a === undefined ? 0 : kinder.get(a).indexOf(f);
-      if (b !== undefined) linien.push({ punkte: [[x(a), y(a) + H / 2], [x(b), y(b) + H / 2]], linie: farbe, ehe });
+      if (b !== undefined) linien.push({ punkte: [[x(a), y(a) + H / 2], [x(b), y(b) + H / 2]], linie: farbe, ehe, familie: f });
       const bus = g.ys[r] + H + 26 + spur * SPUR;
       const ay = g.ys[r] + (b !== undefined ? H / 2 : a !== undefined ? H : H + 26 + spur * SPUR);
-      for (const k of f.kinder) linien.push({ punkte: [[ax + dx, ay], [ax + dx, bus], [x(k), bus], [x(k), y(k)]], linie: farbe, ehe });
+      for (const k of f.kinder) linien.push({ punkte: [[ax + dx, ay], [ax + dx, bus], [x(k), bus], [x(k), y(k)]], linie: farbe, ehe, familie: f });
     }
     rechts = Math.max(...ids.map(x)) + W / 2 + 90;
   }

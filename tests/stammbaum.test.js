@@ -6,6 +6,7 @@ import { toGerman, toGedcom, comparableYear, kurz } from '../js/datum.js';
 import { Stammbaum } from '../js/modell.js';
 import { istAhnenblatt, liesAhnenblatt, pruefbericht } from '../js/ahnenblatt.js';
 import { berechne, W, H } from '../js/layout.js';
+import { ordneZu } from '../js/fotos.js';
 import { berechneAlle } from '../js/gesamt.js';
 
 const beispiel = () => Stammbaum.ausText(decode(readFileSync(new URL('../beispiel/beispielfamilie.ged', import.meta.url))));
@@ -47,10 +48,10 @@ test('Beispielfamilie: Beziehungen, zwei Ehen und Hinweise', () => {
   const b = beispiel();
   const heinz = id(b, 'Heinz Otto Lindenau');
   assert.equal(b.eigeneFamilien(heinz).length, 2);
-  assert.deepEqual(b.elternIds(heinz).map((e) => b.person(e).name), ['Otto Lindenau', 'Frieda Möller']);
+  assert.deepEqual(b.elternIds(heinz).map((e) => b.person(e).name), ['Otto Lindenau', 'Frieda Lindenau']);
   const h = b.hinweise(2026);
   assert.ok(h.fragen.length >= 4);
-  assert.ok(h.pruefen.some((x) => /Emma Groß/.test(x.text)));
+  assert.ok(h.pruefen.some((x) => /Emma Osterholz/.test(x.text)));
 });
 
 test('Bearbeiten ohne Änderung lässt die Datei gleich', () => {
@@ -238,4 +239,28 @@ test('Die Gesamtansicht zeigt jede Person genau einmal und ohne Überlappung', (
     const y = new Map(karten.map((k) => [k.id, k.y]));
     for (const k of karten) for (const e of b.elternIds(k.id)) assert.ok(y.get(e) < y.get(k.id));
   }
+});
+
+test('Der letzte Nachname steht vorn, der Geburtsname bleibt erhalten', () => {
+  const b = Stammbaum.ausText('0 HEAD\n0 @I1@ INDI\n1 NAME Gisela /Berg/\n2 _MARNM Holz\n0 @I2@ INDI\n1 NAME Anna /Kamp/\n1 NAME Anna /Voss/\n2 TYPE married\n0 TRLR');
+  const namen = (id) => { const p = b.person(id); return [p.name, p.nachname, p.ehename]; };
+  assert.deepEqual(namen('@I1@'), ['Gisela Holz', 'Berg', 'Holz']);
+  assert.deepEqual(namen('@I2@'), ['Anna Voss', 'Kamp', 'Voss']);
+  const p = b.person('@I1@');
+  const gleich = { ...daten({ vorname: 'Gisela' }), nachname: p.nachname, ehename: 'Linde' };
+  b.aendern('@I1@', gleich);
+  b.aendern('@I2@', { ...gleich, vorname: 'Anna', nachname: 'Kamp', ehename: '' });
+  const neu = Stammbaum.ausText(b.alsText());
+  assert.deepEqual([neu.person('@I1@').name, neu.person('@I1@').nachname, neu.person('@I2@').name], ['Gisela Linde', 'Berg', 'Anna Kamp']);
+});
+
+test('Ordnet Fotos über Dateiname und Ordner zu und rät nicht', () => {
+  const b = Stammbaum.ausText(['0 HEAD', ...['C:\\Bilder\\Jörg.JPG', 'C:\\Bilder\\a\\1.jpg', '1.jpg', 'D:\\fehlt.png', 'C:\\brief.pdf'].flatMap((f, i) => [`0 @I${i + 1}@ INDI`, '1 OBJE', `2 FILE ${f}`]), '0 TRLR'].join('\n'));
+  const dateien = ['Fotos/Jörg.jpg'.normalize('NFD'), 'Fotos/a/1.jpg', 'Fotos/b/1.jpg'].map((pfad) => ({ pfad, file: pfad }));
+  const { gefunden, offen } = ordneZu(b.fehlendeFotos(), dateien);
+  assert.deepEqual(gefunden.map((g) => [g.id, g.files[0]]), [['@I1@', dateien[0].file], ['@I2@', 'Fotos/a/1.jpg']]);
+  assert.deepEqual(offen.map((o) => [o.id, o.unklar]), [['@I3@', true], ['@I4@', false]]);
+  b.setzeFoto('@I1@', 'data:image/jpeg;base64,AAAA');
+  assert.ok(Stammbaum.ausText(b.alsText()).person('@I1@').foto);
+  assert.equal(b.fehlendeFotos().length, 3);
 });
