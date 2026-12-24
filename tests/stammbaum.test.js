@@ -158,7 +158,7 @@ export function alsAhn(zeilen, codierung = 'latin1') {
   return new Uint8Array(Buffer.concat([Buffer.from('dbk\0\x01\x02\0\0\0\0\x0b\0Ahnenblatt\0\x07', 'latin1'), ...zeilen.map(([ebene, tag, wert, xref]) => Buffer.concat([
     feld(0xbf, Buffer.from([ebene])), feld(0xc0, Buffer.from(`${tag}\0`)),
     ...(xref ? [feld(0xc1, Buffer.from(`${xref}\0`))] : []),
-    ...(!wert ? [feld(0xc2, Buffer.alloc(0))] : /^@/.test(wert) ? [feld(0xc2, wort(wert))] : [feld(0xc3, Buffer.from([1])), feld(0xc4, wort(wert))]),
+    ...(!wert ? [feld(0xc2, Buffer.alloc(0))] : /^@/.test(wert) ? [feld(0xc2, wort(wert))] : [feld(0xc3, Buffer.from([0x83])), feld(0x83, wort(wert))]),
   ]))]));
 }
 const AHN = [[0, 'HEAD'], [0, 'INDI', '', '@I1@'], [1, 'NAME'], [2, 'GIVN', 'Jürgen'], [2, 'SURN', 'Weiß'], [1, 'SEX', 'M'], [1, 'BIRT'], [2, 'DATE', '12.3.1890'],
@@ -195,4 +195,29 @@ test('Der Prüfbericht verrät keine Namen und Daten', () => {
   const bericht = pruefbericht(ganz.subarray(0, ganz.length - 30));
   assert.match(bericht, /Inhalt INDI/);
   assert.doesNotMatch(bericht, /Jürgen|Wei|Emil|Geheim|ller|1890|1920|I9/);
+});
+
+test('liest den Aufbau aus Ahnenblatt 2.99 mit Marken und doppelten Angaben', () => {
+  const feld = (art, inhalt) => Buffer.concat([Buffer.from([art, inhalt.length & 255, inhalt.length >> 8]), inhalt]);
+  const wort = (t) => Buffer.from(`${t}\0`, 'latin1');
+  const zeile = (ebene, tag, ...felder) => Buffer.concat([feld(0xbf, Buffer.from([ebene])), feld(0xc0, wort(tag)), ...felder]);
+  const wert = (art, t) => Buffer.concat([feld(0xc3, Buffer.from([art])), feld(art, wort(t))]);
+  const teile = [Buffer.from('dbk\0\x01\x02\0\0\0\0\x0b\0Ahnenblatt\0\x07', 'latin1'), zeile(0, 'HEAD')];
+  // Über 48.899 Bytes: So groß wirkt eine falsch gelesene Marke, sie verschluckte sonst viele Personen.
+  for (let n = 1; n <= 600; n++) {
+    teile.push(Buffer.from([1, 3]), zeile(0, 'INDI', feld(0xc1, wort(`@I${n}@`)), feld(0xc2, Buffer.alloc(0))), zeile(1, 'NAME', feld(0xc2, Buffer.alloc(0))),
+      zeile(2, 'GIVN', feld(0xc2, wort('Jörg Karl')), feld(0x66, wort('Jörg Karl'))), zeile(2, 'SURN', wert(0x65, `Weiß${n}`)), zeile(1, 'BIRT'), zeile(2, 'DATE', wert(0x67, '12.03.1890')),
+      zeile(1, 'OBJE'), zeile(2, 'FILE', feld(0xc4, Buffer.from([1, 0])), feld(0xa1, wort('bild.jpg')), feld(0xa3, wort('C:\\Bilder\\bild.jpg'))),
+      zeile(1, 'SOUR', wert(0x84, 'Kirchenbuch')), feld(0x7d, Buffer.from([1, 0])), feld(0x6a, wort('Vater Weiß')), feld(0x97, Buffer.from([2, 0])), feld(0x6d, wort('')));
+  }
+  teile.push(zeile(0, 'FAM', feld(0xc1, wort('@F1@'))), zeile(1, 'HUSB', feld(0xc2, wort('@I1@'))), zeile(1, 'CHIL', feld(0xc2, wort('@I600@'))));
+  const { records, stellen } = liesAhnenblatt(new Uint8Array(Buffer.concat(teile)));
+  assert.deepEqual(stellen, []);
+  const b = new Stammbaum(records);
+  assert.equal(b.personen().length, 600);
+  const p = b.person('@I600@');
+  assert.equal(p.name, 'Jörg Karl Weiß600');
+  assert.equal(p.geburt.datum, '12 MAR 1890');
+  assert.equal(p.quellen[0].text, 'Kirchenbuch');
+  assert.equal(b.personen()[0].children.find((c) => c.tag === 'OBJE').children[0].value, 'C:\\Bilder\\bild.jpg');
 });

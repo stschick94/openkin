@@ -3,7 +3,12 @@
 import { node } from './gedcom.js';
 import { toGedcom } from './datum.js';
 
-const [EBENE, FELD, KENNUNG, ART] = [0xbf, 0xc0, 0xc1, 0xc3];
+// Vor jeder Person steht zusätzlich eine Marke aus zwei Bytes ohne Länge.
+const [MARKE, EBENE, FELD, KENNUNG, WERT, ART, DATEI] = [0x01, 0xbf, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4];
+const [DATEINAME, PFAD] = [0xa1, 0xa3];
+// Für alte Ahnenblatt-Versionen stehen hinter jeder Person noch einmal Vater, Mutter, Geschwister, Kinder,
+// Ehen und Geschlecht. Dieselben Angaben stehen in den Feldern FAMC, FAMS und SEX.
+const doppelt = (art) => (art >= 0x6a && art <= 0x70) || art === 0x7d || (art >= 0x97 && art <= 0x9b);
 const kopf = (b) => String.fromCharCode(...b.subarray(0, 200));
 
 export const istAhnenblatt = (b) => /^db[a-z]\0/.test(kopf(b)) && /ahnenblatt/i.test(kopf(b));
@@ -32,23 +37,29 @@ export function liesAhnenblatt(b) {
   while (i < b.length) {
     const z = { ebene: b[i + 3], tag: '', wert: '', bei: i };
     let form = '';
+    let angekuendigt = 0;
     i += 4;
     while (i < b.length && !zeileBei(i)) {
+      if (b[i] === MARKE && b[i + 1] === 3) { i += 2; continue; }
       const von = i + 3;
       const bis = von + b[i + 1] + b[i + 2] * 256;
-      if (!(bis <= b.length)) { merke(`Länge ${z.tag} ${b[i].toString(16)}`, i); i = naechste(i + 1); break; }
+      // Ein Inhalt mit einer ganzen Zeile darin heißt: Die Länge ist falsch gelesen.
+      if (!(bis <= b.length) || naechste(von) < bis) { merke(`Länge ${z.tag} ${b[i].toString(16)}`, i); i = naechste(i + 1); break; }
       const art = b[i];
       const inhalt = b.subarray(von, bis);
       const stelle = i;
       i = bis;
       if (art !== FELD) form += ` ${art.toString(16)}:${inhalt.length > 8 ? '+' : inhalt.length}`;
-      if (art === ART) continue;
+      if (art === ART || art === DATEI) { angekuendigt = art; continue; }
       const t = text(inhalt);
       if (art === FELD) z.tag = t.toUpperCase();
       else if (art === KENNUNG) z.xref = `@${t.replaceAll('@', '')}@`;
+      else if (angekuendigt === DATEI && (art === DATEINAME || art === PFAD)) z.wert = t || z.wert;
+      else if (!angekuendigt && (doppelt(art) || (art !== WERT && z.wert.replace(/\W/g, '') === t.replace(/\W/g, '')))) continue;
       // Steuerzeichen bedeuten: Das ist kein Text, sondern etwas Unbekanntes.
       else if (/[\0-\x08\x0e-\x1f]/.test(t) || (t && z.wert)) merke(`Inhalt ${z.tag} ${art.toString(16)}`, stelle);
       else z.wert ||= t.replace(/\r\n?/g, '\n');
+      if (angekuendigt === ART) angekuendigt = 0;
     }
     form = `${z.ebene} ${z.tag}${form}`;
     formen.set(form, (formen.get(form) ?? 0) + 1);
