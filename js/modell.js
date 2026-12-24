@@ -4,7 +4,22 @@ import { comparableYear, kurz } from './datum.js';
 const find = (n, tag) => n?.children.find((c) => c.tag === tag);
 const all = (n, tag) => n?.children.filter((c) => c.tag === tag) ?? [];
 const drop = (n, test) => { n.children = n.children.filter((c) => !test(c)); };
+export const BILD = /\.(jpe?g|jfif|png|gif|bmp|webp|tiff?|heic|heif|avif)$/i;
 const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
+
+// Prüft eingebettete Dateien. Das Ergebnis bleibt gemerkt, weil die Texte groß sein können.
+const geprueft = new WeakMap();
+function eingebettet(n, muster) {
+  if (!n?.value) return '';
+  const alt = geprueft.get(n);
+  if (alt?.wert === n.value) return alt.ok;
+  const ok = muster.test(n.value) ? n.value : '';
+  geprueft.set(n, { wert: n.value, ok });
+  return ok;
+}
+const BILDDATEN = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const DOKDATEN = /^data:(image\/(jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/;
+const kopiere = (n) => ({ ...n, children: n.children.map(kopiere) });
 
 export class Stammbaum {
   constructor(records) {
@@ -26,6 +41,9 @@ export class Stammbaum {
   }
 
   static ausText(text) { return new Stammbaum(parse(text)); }
+
+  // Teilt sich die Texte mit dem Original. So kosten Zwischenstände auch mit vielen Fotos kaum Speicher.
+  kopie() { return new Stammbaum(this.records.map(kopiere)); }
 
   alsText() {
     const head = this.records.find((r) => r.tag === 'HEAD');
@@ -80,6 +98,10 @@ export class Stammbaum {
     const m = /^([^/]*)(?:\/([^/]*)\/?(.*))?$/s.exec(nameNode?.value ?? '') ?? [];
     const vorname = oneLine(m[1] || find(nameNode, 'GIVN')?.value || '');
     const nachname = oneLine(m[2] || find(nameNode, 'SURN')?.value || '');
+    // Ahnenblatt schreibt den Namen nach der Heirat in _MARNM, andere Programme in ein eigenes NAME-Feld.
+    const ehe = [...all(nameNode, '_MARNM'), ...all(r, '_MARNM'), ...all(r, 'NAME').filter((n) => /^married$/i.test(find(n, 'TYPE')?.value.trim() ?? ''))]
+      .map((n) => oneLine(/\/([^/]*)/.exec(n.value)?.[1] || find(n, 'SURN')?.value || n.value)).filter(Boolean).at(-1) ?? '';
+    const ehename = ehe === nachname ? '' : ehe;
     const event = (tag) => {
       const e = find(r, tag);
       return { da: !!e, datum: find(e, 'DATE')?.value ?? '', ort: find(e, 'PLAC')?.value ?? '' };
@@ -90,16 +112,20 @@ export class Stammbaum {
       return { text: find(target, 'TITL')?.value || target?.value || '', eigen: false };
     }).filter((t) => t.text);
     const fotoFeld = find(r, '_FOTO');
-    const foto = fotoFeld?.value ?? '';
     const p = {
-      id, vorname, nachname,
-      name: [vorname, nachname, oneLine(m[3] || '')].filter(Boolean).join(' ') || 'Unbekannt',
+      id, vorname, nachname, ehename,
+      zuletzt: ehename || nachname,
+      name: [vorname, ehename || nachname, oneLine(m[3] || '')].filter(Boolean).join(' ') || 'Unbekannt',
       geschlecht: { M: 'M', F: 'F' }[find(r, 'SEX')?.value.trim().toUpperCase()] ?? '',
       geburt: event('BIRT'), taufe: event('CHR').da ? event('CHR') : event('BAPM'), tod: event('DEAT'), begraebnis: event('BURI'),
       beruf: all(r, 'OCCU').map((o) => o.value).filter(Boolean),
       notizen: texts('NOTE'), quellen: texts('SOUR'),
       fragen: all(r, '_FRAGE').map((f) => f.value).filter(Boolean),
-      foto: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(foto) ? foto : '',
+      foto: eingebettet(fotoFeld, BILDDATEN),
+      dokumente: all(r, '_DOK').map((n, nr) => {
+        const daten = eingebettet(n, DOKDATEN);
+        return { nr, daten, titel: oneLine(find(n, 'TITL')?.value ?? '') || 'Ohne Titel', pdf: daten.startsWith('data:application/pdf') };
+      }).filter((d) => d.daten),
       fotoKi: !!find(fotoFeld, '_KI'),
     };
     p.jahre = [
@@ -203,19 +229,61 @@ export class Stammbaum {
       if (find(n, 'GIVN')) this.#setValue(n, 'GIVN', clean(d.vorname));
       if (find(n, 'SURN')) this.#setValue(n, 'SURN', clean(d.nachname));
     }
+    if (d.ehename !== undefined && oneLine(d.ehename) !== alt.ehename) {
+      drop(r, (c) => c.tag === '_MARNM' || (c.tag === 'NAME' && /^married$/i.test(find(c, 'TYPE')?.value.trim() ?? '')));
+      const n = find(r, 'NAME');
+      drop(n, (c) => c.tag === '_MARNM');
+      this.#setValue(n, '_MARNM', oneLine(d.ehename).replaceAll('/', '-'));
+    }
     if (d.geschlecht !== alt.geschlecht) this.#setValue(r, 'SEX', d.geschlecht);
     this.#setEvent(r, 'BIRT', d.geburt);
     this.#setEvent(r, 'DEAT', d.tod);
     this.#setValue(r, 'OCCU', d.beruf);
-    const note = all(r, 'NOTE').find((n) => !isPointer(n.value));
-    if (note && d.notiz) note.value = d.notiz;
-    else if (note) drop(r, (c) => c === note);
-    else if (d.notiz) r.children.push(node('NOTE', d.notiz));
     this.#setList(r, 'SOUR', d.quellen);
     this.#setList(r, '_FRAGE', d.fragen);
     this.#setValue(r, '_FOTO', d.foto);
     if (d.foto) this.#setValue(find(r, '_FOTO'), '_KI', d.fotoKi ? 'Y' : '');
   }
+
+  // Personen ohne Foto, zu denen die Datei Bilddateien nennt. Je Bild stehen alle bekannten Pfade zusammen.
+  fehlendeFotos() {
+    return this.personen().filter((r) => !find(r, '_FOTO')).map((r) => ({
+      id: r.xref,
+      bilder: all(r, 'OBJE').map((o) => (isPointer(o.value) ? this.index.get(o.value) : o)).filter(Boolean)
+        .map((o) => all(o, 'FILE').flatMap((f) => [f.value, ...all(f, '_ALTPATH').map((a) => a.value)]).filter((p) => BILD.test(p.trim())))
+        .filter((pfade) => pfade.length),
+    })).filter((p) => p.bilder.length);
+  }
+
+  // `nr` zählt die eigenen Notizen der Person. Ohne `nr` entsteht eine neue, ein leerer Text löscht.
+  setzeNotiz(id, nr, text) {
+    const r = this.#rec(id, 'INDI');
+    const alt = nr === null ? null : all(r, 'NOTE').filter((n) => !isPointer(n.value) && n.value)[nr];
+    if (alt && text) alt.value = text;
+    else if (alt) drop(r, (c) => c === alt);
+    else if (text) r.children.push(node('NOTE', text));
+  }
+
+  neuesDokument(id, titel, daten) {
+    const n = node('_DOK', daten, [node('TITL', oneLine(titel))]);
+    if (!eingebettet(n, DOKDATEN)) throw new Error('Dieses Dateiformat geht nicht.');
+    this.#rec(id, 'INDI').children.push(n);
+  }
+
+  dokumentAendern(id, nr, titel) { this.#setValue(all(this.#rec(id, 'INDI'), '_DOK')[nr], 'TITL', oneLine(titel)); }
+
+  dokumentLoeschen(id, nr) {
+    const r = this.#rec(id, 'INDI');
+    const n = all(r, '_DOK')[nr];
+    drop(r, (c) => c === n);
+  }
+
+  // Zeichen in allen eingebetteten Fotos und Dokumenten
+  anhangGroesse() {
+    return this.personen().reduce((s, r) => s + r.children.reduce((t, c) => t + (c.tag === '_DOK' || c.tag === '_FOTO' ? c.value.length : 0), 0), 0);
+  }
+
+  setzeFoto(id, foto) { this.#setValue(this.#rec(id, 'INDI'), '_FOTO', foto); }
 
   eheAendern(famId, ehe) { this.#setEvent(this.#rec(famId, 'FAM'), 'MARR', ehe); }
 

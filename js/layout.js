@@ -2,7 +2,7 @@
 // Jede Karte und jeder Faden trägt eine Linie: 'ich' (Hauptperson), null (angeheiratet)
 // oder eine Farbnummer. 0 bis 3 sind die Großeltern-Linien, ab 4 die Kinder.
 export const W = 176;
-export const H = 68;
+export const H = 80;
 const GX = 24;
 const GY = 64;
 const FADEN = 4;

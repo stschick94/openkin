@@ -2,10 +2,10 @@
 
 Ein kleines Programm für die Familienforschung. Es läuft im Browser auf Mac, Windows, iPhone und iPad.
 
-- Stammbaum öffnen und sichern (GEDCOM, zum Beispiel aus Ahnenblatt, auch als `.bak`, wenn GEDCOM darin steckt)
-- Vorfahren und Nachkommen ansehen, Personen suchen
-- Personen, Fotos, Quellen und offene Fragen erfassen, KI-Bilder kennzeichnen
-- Aktuellen Stand mit allen Fotos als Datei sichern und per Ziehen und Ablegen wieder laden
+- Stammbaum öffnen (GEDCOM `.ged` und Ahnenblatt `.ahn`, auch als `.bak`) und als GEDCOM sichern
+- Alle Personen in einem Baum ansehen, oder nur Vorfahren und Nachkommen einer Person. Personen suchen
+- Personen, Fotos, Dokumente (Bild oder PDF), Notizen, Quellen und offene Fragen erfassen, KI-Bilder kennzeichnen
+- Aktuellen Stand mit allen Fotos und Dokumenten als Datei sichern und per Ziehen und Ablegen wieder laden
 - Lücken und unstimmige Jahreszahlen finden
 
 ## Wo liegen die Daten?
@@ -28,6 +28,14 @@ npm test
 ```
 
 Die Beispielfamilie ist frei erfunden. Ihre 20 Porträts sind mit KI (Google Gemini) erzeugt, zeigen keine echten Personen und sind im Programm als KI-Bild gekennzeichnet.
+
+## Ahnenblatt-Format
+
+Das Format `.ahn` ist nicht veröffentlicht. `js/ahnenblatt.js` ist eigener Code. Die Kenntnis des Aufbaus stammt aus
+[ahn2ged.py](https://github.com/RichardPotthoff/myrepo) (dort mit Ahnenblatt 2.99h geprüft).
+Der Aufbau ist zusätzlich mit dem anonymen Prüfbericht einer echten Datei abgeglichen.
+Ältere Dateien mit der Kennung `dbf` liest OpenKin nicht. Fotos stehen nicht in der `.ahn`-Datei, sie nennt nur die Pfade.
+Wer den Bilderordner dazugibt, bekommt die Fotos über den Dateinamen zugeordnet. OpenKin speichert sie verkleinert im Stammbaum.
 
 ## Lizenz
 

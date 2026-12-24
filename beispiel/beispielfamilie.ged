@@ -1159,6 +1159,7 @@
 2 _KI Y
 0 @I9@ INDI
 1 NAME Karin /Osterholz/
+2 _MARNM Lindenau
 1 SEX F
 1 BIRT
 2 DATE 25 DEC 1960
@@ -1582,6 +1583,7 @@
 2 _KI Y
 0 @I12@ INDI
 1 NAME Renate /Weißgerber/
+2 _MARNM Falkner
 1 SEX F
 1 BIRT
 2 DATE ABT 1958
@@ -1806,6 +1808,7 @@
 2 _KI Y
 0 @I14@ INDI
 1 NAME Gerda /Kühn/
+2 _MARNM Lindenau
 1 SEX F
 1 BIRT
 2 DATE 11 APR 1932
@@ -1954,6 +1957,7 @@
 2 _KI Y
 0 @I15@ INDI
 1 NAME Ilse /Marquardt/
+2 _MARNM Lindenau
 1 SEX F
 1 BIRT
 2 DATE 1930
@@ -2288,6 +2292,7 @@
 2 _KI Y
 0 @I18@ INDI
 1 NAME Annemarie /Schäfer/
+2 _MARNM Osterholz
 1 SEX F
 1 BIRT
 2 DATE 8 MAY 1935
@@ -2688,6 +2693,7 @@
 2 _KI Y
 0 @I20@ INDI
 1 NAME Frieda /Möller/
+2 _MARNM Lindenau
 1 SEX F
 1 BIRT
 2 DATE 30 AUG 1903
@@ -3335,6 +3341,7 @@
 2 _KI Y
 0 @I26@ INDI
 1 NAME Emma /Groß/
+2 _MARNM Osterholz
 1 SEX F
 1 BIRT
 2 DATE 1950
@@ -3520,6 +3527,7 @@
 2 _KI Y
 0 @I28@ INDI
 1 NAME Auguste /Petersen/
+2 _MARNM Lindenau
 1 SEX F
 1 BIRT
 2 DATE 1872
@@ -3683,6 +3691,7 @@
 1 FAMS @F3@
 0 @I30@ INDI
 1 NAME Luise /Böhm/
+2 _MARNM Möller
 1 SEX F
 1 BIRT
 2 DATE 1876
@@ -3905,6 +3914,7 @@
 2 _KI Y
 0 @I32@ INDI
 1 NAME Dorothea /Jäger/
+2 _MARNM Lindenau
 1 SEX F
 1 BIRT
 2 DATE 1840

@@ -53,6 +53,7 @@ main { flex: 1; min-height: 0; display: flex; }
 #status { background: var(--tinte); color: var(--grund); font-weight: 600;
   padding: .8rem 1.25rem max(.8rem, env(safe-area-inset-bottom)); }
 #status:empty { display: none; }
+#status { position: fixed; inset-inline-start: 50%; translate: -50% 0; bottom: calc(4.5rem + env(safe-area-inset-bottom)); width: max-content; max-width: calc(100vw - 2rem); pointer-events: none; z-index: 2; }
 #ziehen { position: fixed; inset: 0; z-index: 10; display: grid; place-content: center; text-align: center; padding: 2rem; pointer-events: none;
   background: var(--l0); color: #fff; font-size: clamp(1.6rem, 5vw, 3rem); font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
 
@@ -79,6 +80,7 @@ main { flex: 1; min-height: 0; display: flex; }
 
 /* Fäden und Personen */
 .faden { fill: none; stroke: var(--f); stroke-width: 5; }
+.luft { fill: none; stroke: var(--grund); stroke-width: 13; }
 .faden.weitere { stroke-dasharray: 11 5; }
 .ich { --f: var(--tinte); --auf: var(--grund); }
 .fremd { --f: var(--leise); --auf: var(--grund); }
@@ -132,6 +134,13 @@ main { flex: 1; min-height: 0; display: flex; }
 .menschen button:hover { border-bottom-color: var(--tinte); }
 .menschen .leise { flex: none; max-width: 60%; }
 .text { white-space: pre-line; margin-bottom: .4rem; }
+.notiz { display: block; width: 100%; text-align: start; padding: .35rem 0; border-bottom: 1px solid var(--haar); }
+.notiz:hover { border-bottom-color: var(--tinte); }
+.dokumente { list-style: none; margin: 0 0 .4rem; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; }
+.dokumente button { display: grid; gap: .3rem; width: 100%; text-align: start; font-size: .9rem; }
+.dokumente :is(img, .pdf) { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; background: var(--zart); }
+.dokumente .pdf { display: grid; place-items: center; font-weight: 700; font-size: 1.2rem; }
+.dokument { max-width: 100%; max-height: 50dvh; justify-self: start; }
 
 /* Personen und Forschen */
 .seite { max-width: 64rem; padding: 1.5rem max(1.25rem, env(safe-area-inset-right)) max(4rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left)); display: grid; gap: 1.5rem; }
