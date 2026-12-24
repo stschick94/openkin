@@ -76,7 +76,7 @@ function uebernimm(baum, dateiname, gesichert, mitte) {
   const personen = baum.personen();
   Object.assign(z, {
     baum, dateiname, gesichert, verlauf: [], blick: null, ansicht: 'baum', suche: '', wahl: null,
-    mitte: baum.hatPerson(mitte) ? mitte : personen[0]?.xref ?? null,
+    mitte: [mitte, baum.mitte].find((m) => baum.hatPerson(m)) ?? personen[0]?.xref ?? null,
   });
   zeichne();
 }
@@ -88,6 +88,10 @@ async function darfErsetzen() {
 
 async function oeffne(file) {
   if (!file) return;
+  if (file.type.startsWith('image/')) {
+    await hinweis('Das ist ein Bild', 'Ein Foto fügst du bei einer Person hinzu: Person antippen, „Bearbeiten“, Abschnitt „Foto“.');
+    return;
+  }
   // Entscheidend ist der Inhalt. Eine .bak-Datei kann GEDCOM enthalten oder ein eigenes Format.
   let baum;
   try {
@@ -101,20 +105,29 @@ async function oeffne(file) {
   uebernimm(baum, file.name.replace(/(\.(ged|bak))*$/i, '.ged'), true);
   await merken();
   navigator.storage?.persist?.();
-  melde(`${baum.personen().length} Personen geöffnet. Sie bleiben in diesem Browser.`);
+  melde(`${baum.personen().length} Personen geladen.`);
 }
 
 async function beispiel() {
-  const res = await fetch('beispiel/beispielfamilie.ged');
-  if (!res.ok) { melde('Die Beispielfamilie konnte nicht geladen werden.'); return; }
+  let baum;
+  try { baum = await holeBeispiel(); } catch { melde('Die Beispielfamilie konnte nicht geladen werden.'); return; }
   if (!await darfErsetzen()) return;
-  uebernimm(Stammbaum.ausText(decode(await res.arrayBuffer())), 'beispielfamilie.ged', true, '@I1@');
+  uebernimm(baum, 'beispielfamilie.ged', true);
   merken();
 }
 
+// "familie-2026-12-24-1103.ged": So bleiben ältere Stände erhalten.
+function standName() {
+  const n = new Date();
+  const zwei = (x) => String(x).padStart(2, '0');
+  const stamm = z.dateiname.replace(/\.ged$/i, '').replace(/-\d{4}-\d\d-\d\d-\d{4}$/, '');
+  return `${stamm}-${n.getFullYear()}-${zwei(n.getMonth() + 1)}-${zwei(n.getDate())}-${zwei(n.getHours())}${zwei(n.getMinutes())}.ged`;
+}
+
 async function sichern() {
+  z.baum.mitte = z.mitte;
   const inhalt = '\ufeff' + z.baum.alsText();
-  const datei = new File([inhalt], z.dateiname, { type: 'text/plain' });
+  const datei = new File([inhalt], standName(), { type: 'text/plain' });
   // Auf iPhone und iPad führt das Teilen-Menü direkt zu „In Dateien sichern“.
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [datei] })) {
     try { await navigator.share({ files: [datei] }); } catch (e) {
@@ -125,7 +138,7 @@ async function sichern() {
   z.gesichert = true;
   zeichneLeiste();
   merken();
-  melde(`${z.dateiname} gesichert.`);
+  melde(`${datei.name} gesichert. Zum Laden ziehst du die Datei in dieses Fenster.`);
 }
 
 function ladeHerunter(datei) {
@@ -195,7 +208,7 @@ async function verkleinere(file) {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const f = Math.min(1, 360 / Math.max(img.naturalWidth, img.naturalHeight));
+    const f = Math.min(1, 480 / Math.max(img.naturalWidth, img.naturalHeight));
     const c = h('canvas', { width: Math.round(img.naturalWidth * f), height: Math.round(img.naturalHeight * f) });
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     return c.toDataURL('image/jpeg', 0.8);
@@ -207,11 +220,18 @@ function personFormular(titel, id, vorgabe, fertig) {
   let foto = p?.foto ?? '';
   const bild = h('img', { className: 'bild', alt: 'Foto', src: foto || undefined, hidden: !foto });
   const weg = h('button', { type: 'button', className: 'wort', hidden: !foto, onclick: () => zeigeFoto('') }, 'Foto entfernen');
-  const zeigeFoto = (f) => { foto = f; bild.hidden = weg.hidden = !f; if (f) bild.src = f; else bild.removeAttribute('src'); };
-  const wahl = h('input', { type: 'file', accept: 'image/*', onchange: async () => {
-    if (!wahl.files[0]) return;
-    try { zeigeFoto(await verkleinere(wahl.files[0])); } catch { melde('Dieses Bild kann der Browser nicht lesen.'); }
-  } });
+  const ki = h('label', { className: 'haken', hidden: !foto }, h('input', { type: 'checkbox', name: 'ki', checked: p?.fotoKi ?? false }), 'Mit KI erzeugt oder verändert');
+  const zeigeFoto = (f) => { foto = f; bild.hidden = weg.hidden = ki.hidden = !f; if (f) bild.src = f; else bild.removeAttribute('src'); };
+  const fotoFehler = h('small', { role: 'alert' });
+  const nimmFoto = async (file) => {
+    if (!file) return;
+    fotoFehler.textContent = '';
+    try {
+      zeigeFoto(await verkleinere(file));
+      ki.firstChild.checked = false;
+    } catch { fotoFehler.textContent = 'Dieses Bild kann der Browser nicht lesen.'; }
+  };
+  const wahl = h('input', { type: 'file', accept: 'image/*', onchange: () => nimmFoto(wahl.files[0]) });
   const eigene = (liste) => liste?.filter((t) => t.eigen).map((t) => t.text.replace(/\s+/g, ' ').trim()).join('\n') ?? '';
   const block = (name, ...f) => h('fieldset', { className: 'breit' }, h('legend', {}, name), f);
   const datumHilfe = 'z. B. 12.03.1890, 1890, um 1890, vor 1900';
@@ -225,10 +245,11 @@ function personFormular(titel, id, vorgabe, fertig) {
     feld('Gestorben am', 'tdatum', toGerman(p?.tod.datum)),
     feld('Sterbeort', 'tort', p?.tod.ort),
     h('label', { className: 'haken breit' }, h('input', { type: 'checkbox', name: 'tot', checked: p?.tod.da ?? false }), 'Verstorben, auch wenn das Datum fehlt')),
+    h('fieldset', { className: 'breit', ondrop: (e) => { e.preventDefault(); nimmFoto(e.dataTransfer.files[0]); } }, h('legend', {}, 'Foto'),
+      h('div', { className: 'breit reihe' }, bild, h('label', {}, 'Bild wählen oder hierher ziehen', wahl, fotoFehler), ki, weg)),
     block('Forschung', feld('Notizen', 'notiz', p?.notizen.find((n) => n.eigen)?.text, { zeilen: 3, breit: true }),
     feld('Quellen', 'quellen', eigene(p?.quellen), { zeilen: 2, breit: true, hilfe: 'Eine Quelle pro Zeile, z. B. Kirchenbuch Musterdorf 1890, Seite 12' }),
-    feld('Offene Fragen', 'fragen', p?.fragen.join('\n'), { zeilen: 2, breit: true, hilfe: 'Eine Frage pro Zeile. Sie erscheinen unter „Forschen“.' }),
-    h('div', { className: 'breit reihe' }, bild, h('label', {}, 'Foto', wahl), weg)),
+    feld('Offene Fragen', 'fragen', p?.fragen.join('\n'), { zeilen: 2, breit: true, hilfe: 'Eine Frage pro Zeile. Sie erscheinen unter „Forschen“.' })),
   ], 'Speichern', (fd) => {
     const w = (n) => String(fd.get(n) ?? '').trim();
     if (!w('vorname') && !w('nachname')) throw new Error('Bitte gib einen Vornamen oder Nachnamen ein.');
@@ -236,7 +257,7 @@ function personFormular(titel, id, vorgabe, fertig) {
       vorname: w('vorname'), nachname: w('nachname'), geschlecht: w('geschlecht'), beruf: w('beruf'),
       geburt: { da: p?.geburt.da, datum: datumLesen(w('gdatum'), p?.geburt.datum), ort: w('gort') },
       tod: { da: fd.has('tot'), datum: datumLesen(w('tdatum'), p?.tod.datum), ort: w('tort') },
-      notiz: w('notiz'), quellen: w('quellen').split('\n'), fragen: w('fragen').split('\n'), foto,
+      notiz: w('notiz'), quellen: w('quellen').split('\n'), fragen: w('fragen').split('\n'), foto, fotoKi: fd.has('ki'),
     });
   });
 }
@@ -252,8 +273,8 @@ function neuePerson() {
 }
 
 const lebt = (p) => !p.tod.da && !p.begraebnis.da;
-const beschrifte = (id) => {
-  const p = z.baum.person(id);
+const beschrifte = (id, baum = z.baum) => {
+  const p = baum.person(id);
   return [p.name, p.jahre].filter(Boolean).join(', ');
 };
 const sortiert = () => z.baum.personen().map((r) => z.baum.person(r.xref))
@@ -321,8 +342,8 @@ function zeichne() {
   zeichneLeiste();
   if (!z.baum) zeichneStart();
   else if (!z.baum.personen().length) {
-    zeigeStart('Mit wem fängst du an?', 'Am einfachsten beginnst du mit dir selbst. Danach fügst du deine Eltern hinzu.',
-      h('button', { type: 'button', className: 'voll', onclick: neuePerson }, 'Erste Person anlegen'));
+    zeigeStart('Neuer Stammbaum', 'Lege zuerst eine Person an. Danach fügst du Eltern, Partner und Kinder hinzu.',
+      [h('button', { type: 'button', className: 'voll', onclick: neuePerson }, 'Erste Person anlegen')]);
   } else ({ baum: zeichneBaum, liste: zeichneListe, forschen: zeichneForschen })[z.ansicht]();
   zeichneDetail();
 }
@@ -347,18 +368,49 @@ function startbild() {
   return svg;
 }
 
-function zeigeStart(titel, text, ...knoepfe) {
-  $('inhalt').replaceChildren(h('div', { className: 'start' }, startbild(), h('div', { className: 'text' },
-    h('h2', {}, titel.split(/(?<=\.) /).flatMap((t) => [h('span', {}, t), ' '])), h('p', {}, text), h('div', { className: 'reihe' }, knoepfe),
-    h('p', { className: 'leise klein' }, 'Deine Daten bleiben in diesem Browser und gehen an keinen Server. Sichere sie regelmäßig als Datei, denn der Browser kann seinen Speicher löschen.'))));
+function zeigeStart(titel, text, knoepfe, ...mehr) {
+  $('inhalt').replaceChildren(h('div', { className: `start ${mehr.length ? '' : 'allein'}` }, startbild(), h('div', { className: 'text' },
+    h('h2', {}, titel), h('p', {}, text), h('div', { className: 'reihe' }, knoepfe)), ...mehr));
 }
 
-function zeichneStart() {
-  zeigeStart('Acht Urgroßeltern. Vier Großeltern. Zwei Eltern. Du.',
-    'Öffne deinen Stammbaum als GEDCOM-Datei (.ged). Ahnenblatt und die meisten anderen Programme können sie exportieren.',
-    h('button', { type: 'button', className: 'voll', onclick: () => $('datei').click() }, 'Stammbaum öffnen'),
-    h('button', { type: 'button', className: 'wort', onclick: beispiel }, 'Beispielfamilie ansehen'),
-    h('button', { type: 'button', className: 'wort', onclick: () => { uebernimm(Stammbaum.leer(), 'stammbaum.ged', true); merken(); } }, 'Neu beginnen'));
+const holeBeispiel = async () => {
+  const res = await fetch('beispiel/beispielfamilie.ged');
+  if (!res.ok) throw new Error('Beispiel fehlt');
+  return Stammbaum.ausText(decode(await res.arrayBuffer()));
+};
+
+async function zeichneStart() {
+  const waehle = () => $('datei').click();
+  const bilder = [h('div'), h('div'), h('div')];
+  const funktion = (name, text, bild) => h('section', {}, h('div', {}, h('h3', {}, name), h('p', {}, text)), bild);
+  zeigeStart('Stammbaum im Browser bearbeiten',
+    'OpenKin zeigt und bearbeitet Stammbäume auf Mac, Windows, iPhone und iPad. Es liest GEDCOM-Dateien (.ged), zum Beispiel aus Ahnenblatt.', [
+      h('button', { type: 'button', className: 'voll', onclick: waehle }, 'Datei öffnen'),
+      h('button', { type: 'button', className: 'wort', onclick: beispiel }, 'Beispielfamilie ansehen'),
+      h('button', { type: 'button', className: 'wort', onclick: () => { uebernimm(Stammbaum.leer(), 'stammbaum.ged', true); merken(); } }, 'Neuen Stammbaum anlegen'),
+    ], h('div', { className: 'funktionen' },
+      funktion('Stammbaum ansehen', 'Vorfahren und Nachkommen über 2 bis 8 Generationen. Jede Familienlinie hat eine eigene Farbe.', bilder[0]),
+      funktion('Personen und Fotos eintragen', 'Lebensdaten, Orte, Berufe, Fotos, Notizen und Quellen. Mit KI erzeugte Bilder lassen sich kennzeichnen.', bilder[1]),
+      funktion('Lücken finden', 'OpenKin listet fehlende Angaben, unstimmige Jahreszahlen und offene Fragen auf.', bilder[2]),
+      funktion('Stand sichern und laden', '„Sichern“ legt den aktuellen Stand mit allen Fotos als Datei ab. Zum Weiterarbeiten ziehst du die Datei in dieses Fenster, auch auf einem anderen Gerät.',
+        h('button', { type: 'button', className: 'ablage', onclick: waehle }, h('strong', {}, 'Datei hierher ziehen'), 'oder auswählen')),
+      h('p', { className: 'leise' }, 'Die Daten bleiben im Browser und gehen an keinen Server. Der Browser kann seinen Speicher löschen, deshalb gehört ein wichtiger Stand in eine Datei.')));
+  try {
+    // Die Abbildungen entstehen aus der Beispielfamilie, mit demselben Code wie im Programm.
+    const b = await holeBeispiel();
+    const mitte = b.mitte ?? b.personen()[0].xref;
+    const plan = berechne(b, mitte, { generationen: 2 });
+    const { x, y, w, h: hoch } = plan.box;
+    const g = s('g');
+    const svg = s('svg', { viewBox: `${x - 8} ${y - 24} ${w + 16} ${hoch + 48}`, role: 'img', 'aria-label': 'Ausschnitt aus dem Stammbaum der Beispielfamilie' }, g);
+    bilder[0].append(svg);
+    maleBaum(g, b, plan);
+    const mensch = b.personen().map((r) => b.person(r.xref)).find((p) => p.foto && p.beruf.length && p.tod.da) ?? b.person(mitte);
+    bilder[1].append(schild(mensch, 'l0'), lebensdaten(mensch));
+    const hw = b.hinweise();
+    bilder[2].append(h('ul', { className: 'menschen' }, [...hw.pruefen.slice(0, 1), ...hw.fragen.slice(0, 2), ...hw.eltern.slice(0, 1)]
+      .map((e) => h('li', {}, h('strong', {}, b.person(e.id).name), h('span', { className: 'leise' }, e.text)))));
+  } catch { bilder.forEach((x) => x.remove()); }
 }
 
 function gehZu(id) {
@@ -373,21 +425,22 @@ function gehZu(id) {
 const klasse = (linie) => (linie === null ? 'fremd' : linie === 'ich' ? 'ich' : `l${linie}`);
 const kuerze = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
 
-function zeichneBaum() {
-  const fokus = document.activeElement?.closest?.('.karte')?.dataset.id;
-  const plan = berechne(z.baum, z.mitte, z);
-  const g = s('g');
-  z.linien = new Map(plan.karten.map((k) => [k.id, k.linie]).reverse());
+// Erwartet, dass g schon im Dokument steht, sonst lässt sich Text nicht messen.
+function maleBaum(g, baum, plan, bedienbar = false) {
   for (const l of plan.linien) g.append(s('path', { class: `faden ${klasse(l.linie)} ${l.ehe % 2 ? 'weitere' : ''}`, d: rund(l.punkte) }));
   for (const k of plan.karten) {
-    const p = z.baum.person(k.id);
-    const titel = [beschrifte(k.id), k.mehrOben && 'hat weitere Vorfahren', k.mehrUnten && 'hat weitere Nachkommen'].filter(Boolean).join(', ');
+    const p = baum.person(k.id);
+    const titel = [beschrifte(k.id, baum), k.mehrOben && 'hat weitere Vorfahren', k.mehrUnten && 'hat weitere Nachkommen'].filter(Boolean).join(', ');
     const el = s('g', {
       class: `karte ${klasse(k.linie)} ${lebt(p) ? 'lebt' : ''} ${k.id === z.wahl ? 'gewaehlt' : ''} ${k.mitte ? 'mitte' : ''}`, 'data-id': k.id,
-      transform: `translate(${k.x - W / 2} ${k.y})`, tabindex: 0, role: 'button', 'aria-label': titel,
+      transform: `translate(${k.x - W / 2} ${k.y})`, ...(bedienbar && { tabindex: 0, role: 'button', 'aria-label': titel }),
     }, s('rect', { class: 'wahl', x: -6, y: -6, width: W + 12, height: H + 12 }), s('rect', { class: 'blatt', width: W, height: H }));
     if (p.foto) el.append(s('image', { href: p.foto, x: 1, y: 1, width: 52, height: H - 2, preserveAspectRatio: 'xMidYMid slice' }));
-    // Kürzt erst, wenn der Text wirklich nicht in die Karte passt.
+    if (p.foto && p.fotoKi) {
+      const t = s('text', { class: 'ki', x: 13, y: H - 5 });
+      t.textContent = 'KI';
+      el.append(s('rect', { class: 'kigrund', x: 1, y: H - 17, width: 24, height: 16 }), t);
+    }
     const text = (kl, y, t) => {
       const e = s('text', { class: kl, x: p.foto ? 62 : 13, y });
       e.textContent = t;
@@ -401,6 +454,18 @@ function zeichneBaum() {
     }
     g.append(el);
   }
+  // Kürzt erst, wenn der Text wirklich nicht in die Karte passt.
+  for (const e of g.querySelectorAll('text:not(.ki)')) {
+    const platz = W - Number(e.getAttribute('x')) - 8;
+    while (e.textContent.length > 2 && e.getComputedTextLength() > platz) e.textContent = e.textContent.replace(/.…?$/u, '…');
+  }
+}
+
+function zeichneBaum() {
+  const fokus = document.activeElement?.closest?.('.karte')?.dataset.id;
+  const plan = berechne(z.baum, z.mitte, z);
+  const g = s('g');
+  z.linien = new Map(plan.karten.map((k) => [k.id, k.linie]).reverse());
   const svg = s('svg', { role: 'group', 'aria-label': `Stammbaum von ${z.baum.person(z.mitte).name}` }, g);
   const wahl = (label, optionen, wert, tun) => h('select', { 'aria-label': label, onchange: (e) => { tun(e.target.value); z.blick = null; zeichne(); } },
     optionen.map(([v, t]) => h('option', { value: v, selected: v === wert }, t)));
@@ -411,10 +476,7 @@ function zeichneBaum() {
     h('div', { className: 'zoom' }, zoomKnopf('−', 'Verkleinern', 1 / 1.3), zoomKnopf('+', 'Vergrößern', 1.3)),
     h('button', { type: 'button', className: 'wort', onclick: () => einpassen() }, 'Alles zeigen'),
     h('p', { className: 'legende leise klein' }, 'Farbe: Familienlinie. Gefüllt: kein Tod eingetragen. Grau: angeheiratet.'))));
-  for (const e of g.querySelectorAll('text')) {
-    const platz = W - Number(e.getAttribute('x')) - 8;
-    while (e.textContent.length > 2 && e.getComputedTextLength() > platz) e.textContent = e.textContent.replace(/.…?$/u, '…');
-  }
+  maleBaum(g, z.baum, plan, true);
 
   const setze = () => g.setAttribute('transform', `translate(${z.blick.x} ${z.blick.y}) scale(${z.blick.k})`);
   function einpassen(min = 0.08) {
@@ -554,6 +616,14 @@ async function loeseVerbindung(p, verbindungen) {
   ], 'Lösen', (fd) => { const v = verbindungen[fd.get('wer')]; aendere(() => z.baum.loesen(v.fam, v.raus)); });
 }
 
+const ereignis = (e) => [toGerman(e.datum), e.ort].filter(Boolean).join(', ') || 'ohne Datum';
+const schild = (p, farbe, ...mehr) => h('div', { className: `schild ${farbe}` },
+  p.foto && h('figure', {}, h('img', { src: p.foto, alt: `${p.fotoKi ? 'KI-Bild' : 'Foto'} von ${p.name}` }), p.fotoKi && h('figcaption', {}, 'KI-Bild')),
+  h('div', {}, h('h2', {}, `${p.vorname || '?'} `, h('strong', {}, p.nachname || '?')), p.beruf.length > 0 && h('p', {}, p.beruf.join(', '))), ...mehr);
+// Die Zeichen * ~ † ▭ ⚭ sind in der Familienforschung üblich.
+const lebensdaten = (p) => h('dl', { className: 'leben' }, [['*', 'Geboren', p.geburt], ['~', 'Getauft', p.taufe], ['†', 'Gestorben', p.tod], ['▭', 'Begraben', p.begraebnis]]
+  .filter(([, , e]) => e.da).flatMap(([zeichen, name, e]) => [h('dt', { title: name }, h('span', { 'aria-label': name, role: 'img' }, zeichen)), h('dd', {}, ereignis(e))]));
+
 function zeichneDetail() {
   const box = $('detail');
   const p = z.baum && z.ansicht === 'baum' && z.wahl ? z.baum.person(z.wahl) : null;
@@ -563,9 +633,6 @@ function zeichneDetail() {
   const eltern = z.baum.elternIds(id);
   const elternFam = z.baum.elternFamilie(id);
   const fams = z.baum.eigeneFamilien(id);
-  const ereignis = (e) => [toGerman(e.datum), e.ort].filter(Boolean).join(', ') || 'ohne Datum';
-  // Die Zeichen * ~ † ▭ ⚭ sind in der Familienforschung üblich.
-  const zeile = (zeichen, name, e) => (e.da ? [h('dt', { title: name }, h('span', { 'aria-label': name, role: 'img' }, zeichen)), h('dd', {}, ereignis(e))] : []);
   const knopf = (t, tun, kl = 'wort') => h('button', { type: 'button', className: kl, onclick: tun }, t);
   const leute = (ids) => h('ul', { className: 'menschen' }, ids.map((i) => personZeile(i, z.baum.person(i).jahre)));
   const gruppe = (titel, ...kids) => h('section', {}, h('h3', {}, titel), ...kids.filter(Boolean));
@@ -576,10 +643,8 @@ function zeichneDetail() {
   ];
   const geschwister = z.baum.geschwisterIds(id);
   box.replaceChildren(...[
-    h('div', { className: `schild ${klasse(z.linien?.get(id) ?? null)}` }, p.foto && h('img', { src: p.foto, alt: `Foto von ${p.name}` }),
-      h('div', {}, h('h2', {}, `${p.vorname || '?'} `, h('strong', {}, p.nachname || '?')), p.beruf.length > 0 && h('p', {}, p.beruf.join(', '))),
-      h('button', { type: 'button', 'aria-label': 'Schließen', onclick: () => { z.wahl = null; zeichne(); } }, '×')),
-    h('dl', { className: 'leben' }, zeile('*', 'Geboren', p.geburt), zeile('~', 'Getauft', p.taufe), zeile('†', 'Gestorben', p.tod), zeile('▭', 'Begraben', p.begraebnis)),
+    schild(p, klasse(z.linien?.get(id) ?? null), h('button', { type: 'button', 'aria-label': 'Schließen', onclick: () => { z.wahl = null; zeichne(); } }, '×')),
+    lebensdaten(p),
     h('section', { className: 'reihe' }, knopf('Bearbeiten', () => bearbeite(id), 'voll'), id !== z.mitte && knopf('In die Mitte', () => gehZu(id))),
     gruppe('Eltern', leute(eltern), eltern.length < 2 && knopf('Elternteil hinzufügen', () => verwandte('elternteil', id))),
     ...fams.map((f) => gruppe(f.partner ? 'Partner und Kinder' : 'Kinder', leute([f.partner, ...f.kinder].filter(Boolean)),
@@ -600,9 +665,20 @@ $('ansichten').addEventListener('click', (e) => {
   const a = e.target.dataset.ansicht;
   if (a) { z.ansicht = a; z.blick = null; zeichne(); }
 });
-addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('ziehen'); });
-addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('ziehen'); });
-addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('ziehen'); oeffne(e.dataTransfer.files[0]); });
+const mitDatei = (e) => e.dataTransfer?.types.includes('Files');
+addEventListener('dragover', (e) => {
+  if (!mitDatei(e)) return;
+  e.preventDefault();
+  $('ziehen').hidden = !!document.querySelector('dialog[open]');
+});
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('ziehen').hidden = true; });
+addEventListener('drop', (e) => {
+  if (!mitDatei(e)) return;
+  e.preventDefault();
+  $('ziehen').hidden = true;
+  // Während ein Formular offen ist, soll ein Fehlwurf nicht den Stammbaum ersetzen.
+  if (!document.querySelector('dialog[open]')) oeffne(e.dataTransfer.files[0]);
+});
 
 try {
   const alt = await laden();

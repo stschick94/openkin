@@ -64,6 +64,10 @@ export class Stammbaum {
     return r?.tag === tag ? r : undefined;
   }
 
+  // Die Person in der Mitte gehört zum gesicherten Stand.
+  get mitte() { return find(this.records.find((r) => r.tag === 'HEAD'), '_MITTE')?.value ?? null; }
+  set mitte(id) { this.#setValue(this.records.find((r) => r.tag === 'HEAD'), '_MITTE', id ?? ''); }
+
   // ---------- Lesen ----------
   personen() { return this.records.filter((r) => r.tag === 'INDI' && r.xref); }
   familien() { return this.records.filter((r) => r.tag === 'FAM' && r.xref); }
@@ -85,7 +89,8 @@ export class Stammbaum {
       const target = this.index.get(n.value);
       return { text: find(target, 'TITL')?.value || target?.value || '', eigen: false };
     }).filter((t) => t.text);
-    const foto = find(r, '_FOTO')?.value ?? '';
+    const fotoFeld = find(r, '_FOTO');
+    const foto = fotoFeld?.value ?? '';
     const p = {
       id, vorname, nachname,
       name: [vorname, nachname, oneLine(m[3] || '')].filter(Boolean).join(' ') || 'Unbekannt',
@@ -95,6 +100,7 @@ export class Stammbaum {
       notizen: texts('NOTE'), quellen: texts('SOUR'),
       fragen: all(r, '_FRAGE').map((f) => f.value).filter(Boolean),
       foto: /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(foto) ? foto : '',
+      fotoKi: !!find(fotoFeld, '_KI'),
     };
     p.jahre = [
       kurz(p.geburt.datum) && `* ${kurz(p.geburt.datum)}`,
@@ -208,6 +214,7 @@ export class Stammbaum {
     this.#setList(r, 'SOUR', d.quellen);
     this.#setList(r, '_FRAGE', d.fragen);
     this.#setValue(r, '_FOTO', d.foto);
+    if (d.foto) this.#setValue(find(r, '_FOTO'), '_KI', d.fotoKi ? 'Y' : '');
   }
 
   eheAendern(famId, ehe) { this.#setEvent(this.#rec(famId, 'FAM'), 'MARR', ehe); }
