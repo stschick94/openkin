@@ -27,7 +27,7 @@ npm start   # http://localhost:8137
 npm test
 ```
 
-Die Beispielfamilie ist frei erfunden.
+Die Beispielfamilie ist frei erfunden. Ihre 20 Porträts sind mit KI (Google Gemini) erzeugt, zeigen keine echten Personen und sind im Programm als KI-Bild gekennzeichnet.
 
 ## Lizenz
 

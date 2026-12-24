@@ -61,6 +61,13 @@ test('Bearbeiten ohne Änderung lässt die Datei gleich', () => {
   assert.equal(b.alsText(), vorher);
 });
 
+test('Alle Fotos der Beispielfamilie sind als KI-Bild gekennzeichnet', () => {
+  const b = beispiel();
+  const mitFoto = b.personen().map((r) => b.person(r.xref)).filter((p) => p.foto);
+  assert.equal(mitFoto.length, 20);
+  assert.ok(mitFoto.every((p) => p.fotoKi));
+});
+
 test('Foto, KI-Kennzeichnung und Mitte gehören zum gesicherten Stand', () => {
   const b = beispiel();
   const wer = id(b, 'Otto Lindenau');

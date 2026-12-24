@@ -99,7 +99,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .karte.fremd.lebt text { fill: var(--tinte); }
 .karte .mehr { fill: var(--f); }
 .karte .kigrund { fill: #141417; }
-.karte text.ki { font-size: 12px; font-weight: 700; fill: #fff; text-anchor: middle; }
+.karte[class] text.ki.ki { font-size: 12px; font-weight: 700; fill: #fff; text-anchor: middle; }
 .karte .wahl { fill: none; stroke: none; }
 .karte:hover .wahl { stroke: var(--haar); stroke-width: 3; }
 .karte.gewaehlt .wahl, .karte:focus-visible .wahl { stroke: var(--tinte); stroke-width: 3; }
